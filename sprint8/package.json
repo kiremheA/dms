@@ -1,0 +1,15 @@
+{
+  "name": "dms-sprint8-redis",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/http-server.mjs",
+    "test:redis-failure": "./scripts/test-redis-failure.sh",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "mongodb": "6.21.0",
+    "pg": "8.16.3",
+    "redis": "4.7.1"
+  }
+}
