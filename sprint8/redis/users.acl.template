@@ -1,0 +1,2 @@
+user default off
+user sprint8_app on >__REDIS_APP_PASSWORD__ ~cache:* ~lock:* ~dispatch:* +get +set +del +eval +zadd +zrange +zrem +ping +ttl +quit +client|setinfo
