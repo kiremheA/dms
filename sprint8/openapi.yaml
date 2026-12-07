@@ -1,0 +1,71 @@
+openapi: 3.0.3
+info:
+  title: DMS Sprint 8 API
+  version: 1.0.0
+paths:
+  /metrics:
+    get:
+      summary: Cache hit rate, miss rate and average result time
+      responses: { '200': { description: Process metrics } }
+  /analytics/tenant-summaries/{tenantId}:
+    get:
+      summary: Cached tenant activity summary
+      parameters: [{ $ref: '#/components/parameters/TenantId' }]
+      responses: { '200': { description: Summary }, '404': { $ref: '#/components/responses/Error' }, '503': { $ref: '#/components/responses/Error' } }
+  /analytics/dispatch-queues/{categoryId}:
+    get:
+      summary: Queue entries for a device category
+      parameters: [{ $ref: '#/components/parameters/CategoryId' }]
+      responses: { '200': { description: Queue entries }, '503': { $ref: '#/components/responses/Error' } }
+  /analytics/orders/queued-by-category:
+    get:
+      summary: Number of queued orders by category
+      responses: { '200': { description: Aggregation }, '503': { $ref: '#/components/responses/Error' } }
+  /dispatch/queues/rebuild:
+    post:
+      summary: Rebuild dispatch queues from PostgreSQL
+      responses: { '201': { description: Rebuilt }, '503': { $ref: '#/components/responses/Error' } }
+  /dispatch/categories/{categoryId}/claim:
+    post:
+      summary: Atomically claim the next order
+      parameters: [{ $ref: '#/components/parameters/CategoryId' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ClaimRequest' } } }
+      responses: { '200': { description: Claimed order }, '400': { $ref: '#/components/responses/Error' }, '503': { $ref: '#/components/responses/Error' } }
+  /orders/{serviceOrderId}/status:
+    post:
+      summary: Change an order status and remove it from its dispatch queue
+      parameters: [{ $ref: '#/components/parameters/ServiceOrderId' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/StatusRequest' } } }
+      responses: { '200': { description: Status changed }, '400': { $ref: '#/components/responses/Error' }, '404': { $ref: '#/components/responses/Error' }, '503': { $ref: '#/components/responses/Error' } }
+components:
+  parameters:
+    TenantId: { name: tenantId, in: path, required: true, schema: { type: string } }
+    CategoryId: { name: categoryId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    ServiceOrderId: { name: serviceOrderId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+  schemas:
+    ClaimRequest:
+      type: object
+      required: [dispatcherId]
+      properties: { dispatcherId: { type: integer, minimum: 1 } }
+    StatusRequest:
+      type: object
+      required: [status, changedBy]
+      properties:
+        status: { type: string, enum: [queued, diagnosis, awaiting_approval, in_repair, awaiting_part, ready_for_pickup, issued, cancelled] }
+        changedBy: { type: integer, minimum: 1 }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties: { code: { type: string }, message: { type: string } }
+  responses:
+    Error:
+      description: Uniform error response
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
