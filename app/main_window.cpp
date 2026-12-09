@@ -101,7 +101,7 @@ bool MainWindow::chooseActor(PgDatabase& pg, Actor& actor) {
     QDialog dialog;
     dialog.setWindowTitle("Демонстрационный пользователь");
     auto* layout = new QVBoxLayout(&dialog);
-    layout->addWidget(new QLabel("Выберите пользователя и его роль для демонстрации:"));
+    layout->addWidget(new QLabel("Выбрать пользователя и его роль для демонстрации:"));
     auto* combo = new QComboBox;
     layout->addWidget(combo);
 
@@ -121,7 +121,7 @@ bool MainWindow::chooseActor(PgDatabase& pg, Actor& actor) {
     }
     if (combo->count() == 0) {
         QMessageBox::warning(&dialog, "Нет пользователей",
-                             "Сначала добавьте сотрудников и клиентов в PostgreSQL.");
+                             "Сначала нужно добавить сотрудников и клиентов в PostgreSQL.");
         return false;
     }
 
@@ -214,7 +214,7 @@ void MainWindow::buildUi() {
     orders_->horizontalHeader()->setStretchLastSection(true);
     details_ = new QPlainTextEdit(splitter);
     details_->setReadOnly(true);
-    details_->setPlaceholderText("Выберите заявку, чтобы увидеть её карточку и историю.");
+    details_->setPlaceholderText("Выбрать заявку, чтобы увидеть её карточку и историю.");
     splitter->addWidget(orders_);
     splitter->addWidget(details_);
     splitter->setStretchFactor(0, 3);
@@ -534,7 +534,7 @@ void MainWindow::registerDevice() {
                 labels << label;
                 customerByLabel.insert(label, customer);
             }
-            const QString label = QInputDialog::getItem(this, "Клиент", "Выберите клиента",
+            const QString label = QInputDialog::getItem(this, "Клиент", "Выбрать клиента",
                                                         labels, 0, false, &ok);
             if (!ok) return;
             const auto customer = customerByLabel.value(label);
@@ -547,7 +547,7 @@ void MainWindow::registerDevice() {
             customerContacts = QInputDialog::getText(this, "Новый клиент", "Контакт:", QLineEdit::Normal, {}, &ok);
             if (!ok) return;
             if (customerName.trimmed().isEmpty() || customerContacts.trimmed().isEmpty())
-                throw std::runtime_error("Для нового клиента укажите ФИО и контакт.");
+                throw std::runtime_error("Для нового клиента нужно указать ФИО и контакт.");
         }
 
         const auto categories = pg_.query("SELECT id,name FROM device_category ORDER BY name");
@@ -565,7 +565,7 @@ void MainWindow::registerDevice() {
         const QString serial = QInputDialog::getText(
             this, "Устройство", "Серийный номер:", QLineEdit::Normal, {}, &ok);
         if (!ok) return;
-        if (serial.trimmed().isEmpty()) throw std::runtime_error("Укажите серийный номер устройства.");
+        if (serial.trimmed().isEmpty()) throw std::runtime_error("Нужно указать серийный номер устройства.");
         const QString parameters = QInputDialog::getMultiLineText(
             this, "Профиль MongoDB", "Постоянные параметры устройства (JSON-объект):", "{}", &ok);
         if (!ok) return;
@@ -607,7 +607,7 @@ void MainWindow::createOrder() {
             "SELECT d.id,d.device_category_id,d.serial_number,c.full_name,dc.name AS category "
             "FROM device d JOIN customer c ON c.id=d.customer_id "
             "JOIN device_category dc ON dc.id=d.device_category_id ORDER BY d.id");
-        if (devices.isEmpty()) throw std::runtime_error("Сначала зарегистрируйте клиента и устройство.");
+        if (devices.isEmpty()) throw std::runtime_error("Сначала нужно зарегистрировать клиента и устройство.");
         QStringList deviceLabels;
         QHash<QString, PgDatabase::Row> deviceByLabel;
         for (const auto& device : devices) {
@@ -631,7 +631,7 @@ void MainWindow::createOrder() {
             {QString::number(categoryId)});
         if (category.isEmpty() || category.first().value("diagnosis_days").toInt() <= 0 ||
             normCount.first().value("count").toInt() == 0)
-            throw std::runtime_error("Категория не готова к приёму: задайте норматив диагностики и норматив ремонта.");
+            throw std::runtime_error("Категория не готова к приёму. Нужно задать норматив диагностики и норматив ремонта.");
 
         const QStringList typeLabels = {"Обычная", "Гарантийная"};
         const QString typeLabel = QInputDialog::getItem(
@@ -655,7 +655,7 @@ void MainWindow::createOrder() {
         }
 
         const QString symptom = QInputDialog::getText(
-            this, "Неисправность", "Опишите хотя бы один симптом:", QLineEdit::Normal, {}, &ok);
+            this, "Неисправность", "Описать хотя бы один симптом:", QLineEdit::Normal, {}, &ok);
         if (!ok) return;
         if (symptom.trimmed().isEmpty()) throw std::runtime_error("Нельзя создать заявку без симптома неисправности.");
 
@@ -790,7 +790,7 @@ void MainWindow::assignMaster() {
             reason = QInputDialog::getText(this, "Переназначение", "Причина переназначения:",
                                            QLineEdit::Normal, {}, &ok);
             if (!ok || reason.trimmed().isEmpty())
-                throw std::runtime_error("Для переназначения укажите причину.");
+                throw std::runtime_error("Для переназначения нужно указать причину.");
         }
         pg_.exec("BEGIN");
         try {
@@ -805,7 +805,7 @@ void MainWindow::assignMaster() {
                 {QString::number(orderId)});
             const QString actualAssignmentId = again.isEmpty() ? QString() : again.first().value("id");
             if (actualAssignmentId != expectedAssignmentId)
-                throw std::runtime_error("Текущее назначение изменилось. Обновите заявку и повторите действие.");
+                throw std::runtime_error("Текущее назначение изменилось. Нужно обновить заявку и повторить действие.");
             const QString masterId = idByLabel.value(name);
             pg_.query("SELECT id FROM staff WHERE id=$1 FOR UPDATE", {masterId});
             const auto stillFree = pg_.query(
@@ -870,7 +870,7 @@ void MainWindow::recordDiagnosis() {
         const QString findings = QInputDialog::getMultiLineText(
             this, "Диагностика", "Результаты диагностики:", {}, &ok);
         if (!ok) return;
-        if (findings.trimmed().isEmpty()) throw std::runtime_error("Укажите результаты диагностики.");
+        if (findings.trimmed().isEmpty()) throw std::runtime_error("Нужно указать результаты диагностики.");
 
         const auto norm = normByLabel.value(selectedNorm);
         pg_.exec("BEGIN");
@@ -882,7 +882,7 @@ void MainWindow::recordDiagnosis() {
             const QString lockedStatus = lockedOrder.first().value("status");
             if (lockedStatus != "diagnosis" && lockedStatus != "awaiting_approval" &&
                 lockedStatus != "in_repair" && lockedStatus != "awaiting_part")
-                throw std::runtime_error("Статус заявки изменился. Обновите карточку.");
+                throw std::runtime_error("Статус заявки изменился. Нужно обновить карточку.");
             const auto lockedAssignment = pg_.query(
                 "SELECT a.id FROM master_assignment a WHERE a.service_order_id=$1 AND a.master_id=$2 "
                 "AND a.ended_at IS NULL AND NOT EXISTS "
@@ -1031,7 +1031,7 @@ void MainWindow::createEstimate() {
                 (hasRole(AppRole::Dispatcher) || hasRole(AppRole::Owner)) &&
                 lockedStatus == "ready_for_pickup";
             if (!stillMasterAction && !stillDisputeAction)
-                throw std::runtime_error("Роль или статус заявки изменились. Обновите карточку.");
+                throw std::runtime_error("Роль или статус заявки изменились. Нужно обновить карточку.");
             auto estimate = pg_.query("SELECT id FROM estimate WHERE service_order_id=$1",
                                       {QString::number(orderId)});
             QString estimateId;
@@ -1146,7 +1146,7 @@ void MainWindow::approveEstimate() {
             const auto lockedOrder = pg_.query(
                 "SELECT status FROM service_order WHERE id=$1 FOR UPDATE", {QString::number(orderId)});
             if (lockedOrder.isEmpty() || lockedOrder.first().value("status") != status)
-                throw std::runtime_error("Статус заявки изменился. Обновите карточку.");
+                throw std::runtime_error("Статус заявки изменился. Нужно обновить карточку.");
             if (status != "awaiting_approval" && status != "in_repair" && status != "ready_for_pickup")
                 throw std::runtime_error("Заявку уже нельзя согласовать.");
             pg_.query("SELECT id FROM part ORDER BY id FOR UPDATE");
@@ -1205,7 +1205,7 @@ void MainWindow::addWork() {
             "SELECT 1 FROM estimate e JOIN estimate_version v ON v.estimate_id=e.id "
             "WHERE e.service_order_id=$1 AND v.status='draft'",
             {QString::number(orderId)});
-        if (!draft.isEmpty()) throw std::runtime_error("Сначала согласуйте новую версию сметы.");
+        if (!draft.isEmpty()) throw std::runtime_error("Сначала нужно согласовать новую версию сметы.");
         const auto lines = pg_.query(
             "SELECT ws.id,ws.name,sum(l.planned_qty* l.planned_price)/sum(l.planned_qty) AS agreed_price,"
             "sum(l.planned_qty) AS planned "
@@ -1237,7 +1237,7 @@ void MainWindow::addWork() {
             const auto locked = pg_.query("SELECT status FROM service_order WHERE id=$1 FOR UPDATE",
                                           {QString::number(orderId)});
             if (locked.isEmpty() || locked.first().value("status") != "in_repair")
-                throw std::runtime_error("Статус заявки изменился. Обновите карточку.");
+                throw std::runtime_error("Статус заявки изменился. Нужно обновить карточку.");
             const auto assignment = pg_.query(
                 "SELECT id FROM master_assignment WHERE service_order_id=$1 AND master_id=$2 AND ended_at IS NULL",
                 {QString::number(orderId), QString::number(actor_.id)});
@@ -1246,7 +1246,7 @@ void MainWindow::addWork() {
                 "SELECT 1 FROM estimate e JOIN estimate_version v ON v.estimate_id=e.id "
                 "WHERE e.service_order_id=$1 AND v.status='draft'",
                 {QString::number(orderId)});
-            if (!unapproved.isEmpty()) throw std::runtime_error("Сначала согласуйте новую версию сметы.");
+            if (!unapproved.isEmpty()) throw std::runtime_error("Сначала нужно согласовать новую версию сметы.");
             const auto done = pg_.query(
                 "SELECT count(*) AS n FROM work WHERE service_order_id=$1 AND work_service_id=$2 "
                 "AND actual_price=$3::numeric",
@@ -1279,7 +1279,7 @@ void MainWindow::writeOffPart() {
             "SELECT 1 FROM estimate e JOIN estimate_version v ON v.estimate_id=e.id "
             "WHERE e.service_order_id=$1 AND v.status='draft'",
             {QString::number(orderId)});
-        if (!draft.isEmpty()) throw std::runtime_error("Сначала согласуйте новую версию сметы.");
+        if (!draft.isEmpty()) throw std::runtime_error("Сначала нужно согласовать новую версию сметы.");
         const auto lines = pg_.query(
             "SELECT p.id,p.name,sum(l.planned_qty* l.planned_price)/sum(l.planned_qty) AS price,"
             "sum(l.planned_qty) AS planned "
@@ -1314,7 +1314,7 @@ void MainWindow::writeOffPart() {
                 "SELECT status FROM service_order WHERE id=$1 FOR UPDATE",
                 {QString::number(orderId)});
             if (lockedOrder.isEmpty() || lockedOrder.first().value("status") != "in_repair")
-                throw std::runtime_error("Статус заявки изменился. Обновите карточку.");
+                throw std::runtime_error("Статус заявки изменился. Нужно обновить карточку.");
             const auto currentAssignment = pg_.query(
                 "SELECT 1 FROM master_assignment WHERE service_order_id=$1 AND master_id=$2 AND ended_at IS NULL",
                 {QString::number(orderId), QString::number(actor_.id)});
@@ -1323,7 +1323,7 @@ void MainWindow::writeOffPart() {
                 "SELECT 1 FROM estimate e JOIN estimate_version v ON v.estimate_id=e.id "
                 "WHERE e.service_order_id=$1 AND v.status='draft'",
                 {QString::number(orderId)});
-            if (!drafts.isEmpty()) throw std::runtime_error("Сначала согласуйте новую версию сметы.");
+            if (!drafts.isEmpty()) throw std::runtime_error("Сначала нужно согласовать новую версию сметы.");
             pg_.query("SELECT id FROM part WHERE id=$1 FOR UPDATE", {QString::number(partId)});
             const double freshRemaining = remainingPartPlan(orderId, partId);
             if (quantity > freshRemaining + 0.0001)
@@ -1355,7 +1355,7 @@ void MainWindow::receivePart() {
         if (!hasRole(AppRole::Dispatcher) && !hasRole(AppRole::Owner))
             throw std::runtime_error("Поступление запчасти доступно диспетчеру и владельцу.");
         const auto parts = pg_.query("SELECT id,name,sku,price FROM part ORDER BY name");
-        if (parts.isEmpty()) throw std::runtime_error("Сначала заполните справочник запчастей.");
+        if (parts.isEmpty()) throw std::runtime_error("Сначала нужно заполнить справочник запчастей.");
         QStringList labels;
         QHash<QString, PgDatabase::Row> partByLabel;
         for (const auto& part : parts) {
@@ -1512,7 +1512,7 @@ void MainWindow::finishRepair() {
             "SELECT 1 FROM estimate e JOIN estimate_version v ON v.estimate_id=e.id "
             "WHERE e.service_order_id=$1 AND v.status='agreed'",
             {QString::number(orderId)});
-        if (agreed.isEmpty()) throw std::runtime_error("Сначала согласуйте смету.");
+        if (agreed.isEmpty()) throw std::runtime_error("Сначала нужно согласовать смету.");
         const auto services = pg_.query(
             "SELECT DISTINCT l.work_service_id FROM estimate e "
             "JOIN estimate_version v ON v.estimate_id=e.id AND v.status='agreed' "
@@ -1647,7 +1647,7 @@ void MainWindow::issueOrder() {
             "SELECT 1 FROM estimate e JOIN estimate_version v ON v.estimate_id=e.id "
             "WHERE e.service_order_id=$1 AND v.status='draft'",
             {QString::number(orderId)});
-        if (!draft.isEmpty()) throw std::runtime_error("До выдачи согласуйте последнюю версию сметы.");
+        if (!draft.isEmpty()) throw std::runtime_error("До выдачи нужно согласовать последнюю версию сметы.");
         if (order.first().value("order_type") == "regular") {
             const auto payment = pg_.query(
                 "SELECT i.amount,p.amount AS paid FROM invoice i LEFT JOIN payment p ON p.invoice_id=i.id "
@@ -1730,7 +1730,7 @@ void MainWindow::manageIntakeParameters() {
         const int deviceId = intValue(order.first(), "device_id");
         const int categoryId = intValue(order.first(), "device_category_id");
         const auto profile = mongo_.readDeviceParameters(deviceId);
-        if (!profile) throw std::runtime_error("Сначала создайте профиль устройства в MongoDB.");
+        if (!profile) throw std::runtime_error("Сначала нужно создать профиль устройства в MongoDB.");
         if (profile->view()["category_id"].get_int32().value != categoryId)
             throw std::runtime_error("Категория профиля MongoDB не совпадает с категорией устройства.");
         const auto intake = mongo_.readOrderIntakeParameters(orderId);
@@ -1775,7 +1775,7 @@ void MainWindow::showOwnerReport() {
             throw std::runtime_error("Сводная отчётность доступна только владельцу.");
         const QString conninfo = envValue("DMS_PG_ANALYST_CONNINFO");
         if (conninfo.isEmpty())
-            throw std::runtime_error("Для отчётов задайте DMS_PG_ANALYST_CONNINFO с подключением app_analyst.");
+            throw std::runtime_error("Для отчётов нужно задать DMS_PG_ANALYST_CONNINFO с подключением app_analyst.");
         if (!analystPg_) analystPg_ = std::make_unique<PgDatabase>(conninfo);
 
         QDialog dialog(this);
@@ -1865,7 +1865,7 @@ void MainWindow::correctMovement() {
         const QString reason = QInputDialog::getText(
             this, "Корректировка", "Причина корректировки:", QLineEdit::Normal, {}, &ok);
         if (!ok) return;
-        if (reason.trimmed().isEmpty()) throw std::runtime_error("Укажите причину корректировки.");
+        if (reason.trimmed().isEmpty()) throw std::runtime_error("Нужно указать причину корректировки.");
         const double qty = original.value("quantity").toDouble();
         pg_.exec("BEGIN");
         try {
