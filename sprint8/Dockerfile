@@ -4,4 +4,5 @@ COPY package.json ./
 COPY package-lock.json ./
 RUN npm ci --omit=dev
 COPY src ./src
+COPY mongo ./mongo
 CMD ["node", "src/http-server.mjs"]

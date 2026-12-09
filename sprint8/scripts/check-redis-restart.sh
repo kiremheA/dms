@@ -5,15 +5,22 @@ set -eu
 compose="docker compose"
 
 $compose up -d redis
-until $compose exec -T -e REDISCLI_AUTH="$REDIS_APP_PASSWORD" redis \
-  redis-cli --user sprint8_app PING | grep -qx PONG; do sleep 1; done
+wait_redis() {
+  for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    if $compose exec -T -e REDISCLI_AUTH="$REDIS_APP_PASSWORD" redis \
+      redis-cli --user sprint8_app PING 2>/dev/null | grep -qx PONG; then return; fi
+    sleep 1
+  done
+  echo 'Redis did not become ready' >&2
+  return 1
+}
+wait_redis
 
 $compose exec -T -e REDISCLI_AUTH="$REDIS_APP_PASSWORD" redis \
   redis-cli --user sprint8_app SET dispatch:persistence-check preserved
 $compose restart redis
 
-until $compose exec -T -e REDISCLI_AUTH="$REDIS_APP_PASSWORD" redis \
-  redis-cli --user sprint8_app PING | grep -qx PONG; do sleep 1; done
+wait_redis
 
 $compose exec -T -e REDISCLI_AUTH="$REDIS_APP_PASSWORD" redis \
   redis-cli --user sprint8_app GET dispatch:persistence-check | grep -qx preserved

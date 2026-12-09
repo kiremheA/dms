@@ -11,9 +11,9 @@ services:
       - postgres_data:/var/lib/postgresql/data
       - ../migrations:/migrations:ro
       - ../seed.sql:/seed.sql:ro
-      - ./postgres/init-database.sh:/docker-entrypoint-initdb.d/00-init-database.sh:ro
+      - ./postgres/init-database.sql:/docker-entrypoint-initdb.d/00-init-database.sql:ro
     ports:
-      - "5432:5432"
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
@@ -26,9 +26,8 @@ services:
       MONGO_INITDB_DATABASE: ${MONGO_APP_DATABASE:?Set MONGO_APP_DATABASE in .env}
     volumes:
       - mongo_data:/data/db
-      - ./mongo/init-tenant-summary.js:/docker-entrypoint-initdb.d/00-init-tenant-summary.js:ro
     ports:
-      - "27017:27017"
+      - "127.0.0.1:${MONGO_HOST_PORT:-27017}:27017"
     healthcheck:
       test: ["CMD-SHELL", "mongosh --quiet --eval 'quit(db.adminCommand({ ping: 1 }).ok ? 0 : 2)'"]
       interval: 5s
@@ -51,7 +50,7 @@ services:
       - ./redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
       - ./redis/users.acl.template:/usr/local/etc/redis/users.acl.template:ro
     ports:
-      - "6379:6379"
+      - "127.0.0.1:${REDIS_HOST_PORT:-6379}:6379"
     healthcheck:
       test: ["CMD-SHELL", "redis-cli --user sprint8_app --pass \"$$REDIS_APP_PASSWORD\" ping | grep -qx PONG"]
       interval: 5s
@@ -74,13 +73,15 @@ services:
       redis:
         condition: service_healthy
     ports:
-      - "${HTTP_HOST_PORT:-8080}:8080"
+      - "127.0.0.1:${HTTP_HOST_PORT:-8080}:8080"
 
   generator:
     build:
       context: ..
       dockerfile: sprint8/Dockerfile.generator
     profiles: [experiments]
+    environment:
+      GENERATOR_MODE: ${GENERATOR_MODE:-dev}
     volumes:
       - generated_data:/generated
 

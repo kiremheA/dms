@@ -4,4 +4,4 @@ WORKDIR /generator
 COPY generator/data ./data
 COPY generator/main.cpp ./main.cpp
 RUN g++ -O2 -o /usr/local/bin/dms-generator main.cpp
-CMD ["/bin/sh", "-ec", "mkdir -p /generated && dms-generator 67 /generated dev /generator/data"]
+CMD ["/bin/sh", "-ec", "mkdir -p /generated && dms-generator 67 /generated \"$GENERATOR_MODE\" /generator/data"]

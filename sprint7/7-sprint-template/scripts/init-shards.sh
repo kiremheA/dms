@@ -6,38 +6,35 @@ set -eu
 : "${MONGO_ROOT_USERNAME:?MONGO_ROOT_USERNAME is required}"
 : "${MONGO_ROOT_PASSWORD:?MONGO_ROOT_PASSWORD is required}"
 
-initialize_shard() {
-  primary_host="$1"
-  replica_host="$2"
-  replica_set="$3"
-
-  attempt=0
-  until mongosh --quiet --host "${primary_host}:27017" \
+replica_set_mongosh() {
+  mongosh --quiet "mongodb://$members/?replicaSet=$replica_set&serverSelectionTimeoutMS=2000" \
     --username "$MONGO_ROOT_USERNAME" \
     --password "$MONGO_ROOT_PASSWORD" \
-    --authenticationDatabase admin \
+    --authenticationDatabase admin "$@"
+}
+
+initialize_shard() {
+  shard="$1"
+  replica_set="$2"
+  members="${shard}:27017,${shard}-replica:27017,${shard}-replica2:27017"
+
+  attempt=0
+  until replica_set_mongosh \
     --eval 'quit(db.adminCommand({ ping: 1 }).ok ? 0 : 2)' >/dev/null 2>&1; do
     attempt=$((attempt + 1))
     if [ "$attempt" -ge 60 ]; then
-      echo "${primary_host} did not accept authenticated connections in time." >&2
+      echo "$replica_set did not accept authenticated connections in time." >&2
       exit 1
     fi
     sleep 2
   done
 
   SHARD_REPLICA_SET="$replica_set" \
-  SHARD_MEMBERS="${primary_host}:27017,${replica_host}:27017" \
-    mongosh --quiet --host "${primary_host}:27017" \
-      --username "$MONGO_ROOT_USERNAME" \
-      --password "$MONGO_ROOT_PASSWORD" \
-      --authenticationDatabase admin \
-      --file /scripts/init-single-shard.js
+  SHARD_MEMBERS="$members" \
+    replica_set_mongosh --file /scripts/init-single-shard.js
 
   attempt=0
-  until mongosh --quiet --host "${primary_host}:27017" \
-    --username "$MONGO_ROOT_USERNAME" \
-    --password "$MONGO_ROOT_PASSWORD" \
-    --authenticationDatabase admin \
+  until replica_set_mongosh \
     --eval 'quit(db.hello().isWritablePrimary ? 0 : 2)' >/dev/null 2>&1; do
     attempt=$((attempt + 1))
     if [ "$attempt" -ge 60 ]; then
@@ -48,7 +45,7 @@ initialize_shard() {
   done
 }
 
-initialize_shard shard1 shard1-replica "$MONGO_SHARD1_REPLICA_SET"
-initialize_shard shard2 shard2-replica "$MONGO_SHARD2_REPLICA_SET"
+initialize_shard shard1 "$MONGO_SHARD1_REPLICA_SET"
+initialize_shard shard2 "$MONGO_SHARD2_REPLICA_SET"
 
 echo "Shard replica sets are ready."

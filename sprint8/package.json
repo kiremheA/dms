@@ -4,7 +4,9 @@
   "type": "module",
   "scripts": {
     "start": "node src/http-server.mjs",
-    "test:redis-failure": "./scripts/test-redis-failure.sh",
+    "test:http": "sh scripts/test-http.sh",
+    "test:redis-failure": "sh scripts/test-redis-failure.sh",
+    "test:redis-restart": "sh scripts/check-redis-restart.sh",
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {

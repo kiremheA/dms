@@ -1,71 +1,162 @@
 openapi: 3.0.3
 info:
-  title: DMS Sprint 8 API
+  title: Service center Sprint 8 API
   version: 1.0.0
 paths:
-  /metrics:
-    get:
-      summary: Cache hit rate, miss rate and average result time
-      responses: { '200': { description: Process metrics } }
-  /analytics/tenant-summaries/{tenantId}:
-    get:
-      summary: Cached tenant activity summary
-      parameters: [{ $ref: '#/components/parameters/TenantId' }]
-      responses: { '200': { description: Summary }, '404': { $ref: '#/components/responses/Error' }, '503': { $ref: '#/components/responses/Error' } }
-  /analytics/dispatch-queues/{categoryId}:
-    get:
-      summary: Queue entries for a device category
-      parameters: [{ $ref: '#/components/parameters/CategoryId' }]
-      responses: { '200': { description: Queue entries }, '503': { $ref: '#/components/responses/Error' } }
   /analytics/orders/queued-by-category:
     get:
-      summary: Number of queued orders by category
-      responses: { '200': { description: Aggregation }, '503': { $ref: '#/components/responses/Error' } }
-  /dispatch/queues/rebuild:
-    post:
-      summary: Rebuild dispatch queues from PostgreSQL
-      responses: { '201': { description: Rebuilt }, '503': { $ref: '#/components/responses/Error' } }
+      summary: Cached report of queued orders and the oldest intake by device category (PostgreSQL and Redis)
+      responses:
+        '200':
+          description: Report and cache status (hit, miss, bypass); JSON dates use ISO 8601
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  cache: { type: string, enum: [hit, miss, bypass] }
+                  value:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        categoryId: { type: integer }
+                        categoryName: { type: string }
+                        queuedOrders: { type: integer }
+                        oldestQueuedAt: { type: string, format: date-time, nullable: true }
+        '503': { $ref: '#/components/responses/Error' }
+  /analytics/intakes/by-category:
+    get:
+      summary: Number of intakes by category using MongoDB parameter collections
+      responses:
+        '200':
+          description: Intake statistics
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    categoryId: { type: integer }
+                    intakes: { type: integer }
+        '503': { $ref: '#/components/responses/Error' }
+  /analytics/dispatch-queues/{categoryId}:
+    get:
+      summary: Queue workload (queued, leased, available) with a category from PostgreSQL and state from Redis
+      parameters: [{ $ref: '#/components/parameters/CategoryId' }]
+      responses:
+        '200':
+          description: Queue workload
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  categoryId: { type: integer }
+                  categoryName: { type: string }
+                  queued: { type: integer }
+                  leased: { type: integer }
+                  available: { type: integer }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
   /dispatch/categories/{categoryId}/claim:
     post:
-      summary: Atomically claim the next order
+      summary: Claim the oldest available queued order for a dispatcher for 300 seconds
       parameters: [{ $ref: '#/components/parameters/CategoryId' }]
-      requestBody:
-        required: true
-        content: { application/json: { schema: { $ref: '#/components/schemas/ClaimRequest' } } }
-      responses: { '200': { description: Claimed order }, '400': { $ref: '#/components/responses/Error' }, '503': { $ref: '#/components/responses/Error' } }
-  /orders/{serviceOrderId}/status:
+      requestBody: { $ref: '#/components/requestBodies/Dispatcher' }
+      responses:
+        '200':
+          description: Claimed order, or null if none is available
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  serviceOrderId: { type: integer, nullable: true }
+                  leaseSeconds: { type: integer }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /orders/{serviceOrderId}/start-diagnosis:
     post:
-      summary: Change an order status and remove it from its dispatch queue
-      parameters: [{ $ref: '#/components/parameters/ServiceOrderId' }]
-      requestBody:
-        required: true
-        content: { application/json: { schema: { $ref: '#/components/schemas/StatusRequest' } } }
-      responses: { '200': { description: Status changed }, '400': { $ref: '#/components/responses/Error' }, '404': { $ref: '#/components/responses/Error' }, '503': { $ref: '#/components/responses/Error' } }
+      summary: Start diagnosis of a queued order claimed by this dispatcher; append history, invalidate cache and update queue
+      parameters: [{ $ref: '#/components/parameters/OrderId' }]
+      requestBody: { $ref: '#/components/requestBodies/Dispatcher' }
+      responses:
+        '200': { $ref: '#/components/responses/OrderAction' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /orders/{serviceOrderId}/cancel:
+    post:
+      summary: Cancel an order that is not closed; append history, invalidate cache and remove it from dispatch
+      parameters: [{ $ref: '#/components/parameters/OrderId' }]
+      requestBody: { $ref: '#/components/requestBodies/Dispatcher' }
+      responses:
+        '200': { $ref: '#/components/responses/OrderAction' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /dispatch/queues/rebuild:
+    post:
+      summary: Maintenance operation to rebuild Redis queues from PostgreSQL; not one of the six business endpoints
+      responses:
+        '200':
+          description: Queued order count
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  queued: { type: integer }
+        '503': { $ref: '#/components/responses/Error' }
+  /metrics:
+    get:
+      summary: Existing cache metrics; not one of the six business endpoints
+      responses:
+        '200': { description: Hit rate, miss rate and average result time }
 components:
   parameters:
-    TenantId: { name: tenantId, in: path, required: true, schema: { type: string } }
     CategoryId: { name: categoryId, in: path, required: true, schema: { type: integer, minimum: 1 } }
-    ServiceOrderId: { name: serviceOrderId, in: path, required: true, schema: { type: integer, minimum: 1 } }
-  schemas:
-    ClaimRequest:
-      type: object
-      required: [dispatcherId]
-      properties: { dispatcherId: { type: integer, minimum: 1 } }
-    StatusRequest:
-      type: object
-      required: [status, changedBy]
-      properties:
-        status: { type: string, enum: [queued, diagnosis, awaiting_approval, in_repair, awaiting_part, ready_for_pickup, issued, cancelled] }
-        changedBy: { type: integer, minimum: 1 }
-    Error:
-      type: object
-      required: [error]
-      properties:
-        error:
-          type: object
-          required: [code, message]
-          properties: { code: { type: string }, message: { type: string } }
+    OrderId: { name: serviceOrderId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+  requestBodies:
+    Dispatcher:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [dispatcherId]
+            properties:
+              dispatcherId: { type: integer, minimum: 1, description: Existing staff member with dispatcher role }
   responses:
+    OrderAction:
+      description: Committed PostgreSQL transition; queue may require rebuilding if Redis failed
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              serviceOrderId: { type: integer }
+              status: { type: string, enum: [diagnosis, cancelled] }
+              queue: { type: string, enum: [updated, requires_rebuild] }
+              cache: { type: string, enum: [invalidated, expires_within_60_seconds] }
     Error:
-      description: Uniform error response
-      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+      description: Validation error (400), missing object (404), business conflict (409), unavailable dependency (503)
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error:
+                type: object
+                required: [code, message]
+                properties:
+                  code: { type: string }
+                  message: { type: string }
