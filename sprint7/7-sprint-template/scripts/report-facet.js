@@ -1,36 +1,16 @@
-function requireEnvironmentVariable(name) {
-  const value = process.env[name];
-
-  if (!value) {
-    throw new Error(`${name} is required`);
-  }
-
-  return value;
-}
-
-const databaseName = requireEnvironmentVariable("MONGO_APP_DATABASE");
-const collectionName = requireEnvironmentVariable("MONGO_DEMO_COLLECTION");
-const collection = db.getSiblingDB(databaseName)[collectionName];
-
-const report = collection.aggregate([
+const [report] = db.device_parameters.aggregate([
   {
     $facet: {
-      eventsByType: [
-        { $group: { _id: "$eventType", events: { $sum: 1 }, amount: { $sum: "$amount" } } },
+      byCategory: [
+        { $group: { _id: "$category_id", deviceCount: { $sum: 1 } } },
         { $sort: { _id: 1 } }
       ],
-      eventsByAmount: [
-        {
-          $bucket: {
-            groupBy: "$amount",
-            boundaries: [0, 25, 50, 75, 100],
-            default: "outside",
-            output: { events: { $sum: 1 }, amount: { $sum: "$amount" } }
-          }
-        }
+      byModel: [
+        { $group: { _id: { $ifNull: ["$parameters.model", null] }, deviceCount: { $sum: 1 } } },
+        { $sort: { _id: 1 } }
       ]
     }
   }
 ]).toArray();
 
-printjson(report[0]);
+printjson(report);

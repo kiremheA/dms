@@ -183,7 +183,7 @@ services:
       MONGO_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:?Set MONGO_ROOT_USERNAME in .env}
       MONGO_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?Set MONGO_ROOT_PASSWORD in .env}
       BOOTSTRAP_REPLICA_SET: ${MONGO_SHARD1_REPLICA_SET:-shard1-rs}
-      BOOTSTRAP_MEMBERS: shard1:27017,shard1-replica:27017
+      BOOTSTRAP_MEMBERS: shard1:27017,shard1-replica:27017,shard1-replica2:27017
       BOOTSTRAP_CONFIG_SERVER: "false"
       BOOTSTRAP_MARKER_PATH: /data/db/.course-bootstrap-complete
     volumes:
@@ -229,7 +229,7 @@ services:
       MONGO_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:?Set MONGO_ROOT_USERNAME in .env}
       MONGO_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?Set MONGO_ROOT_PASSWORD in .env}
       BOOTSTRAP_REPLICA_SET: ${MONGO_SHARD2_REPLICA_SET:-shard2-rs}
-      BOOTSTRAP_MEMBERS: shard2:27017,shard2-replica:27017
+      BOOTSTRAP_MEMBERS: shard2:27017,shard2-replica:27017,shard2-replica2:27017
       BOOTSTRAP_CONFIG_SERVER: "false"
       BOOTSTRAP_MARKER_PATH: /data/db/.course-bootstrap-complete
     volumes:
@@ -253,7 +253,7 @@ services:
     networks:
       - sharded_network
 
-  shard1-replica:
+  shard1-replica: &shard1-replica
     image: mongo:8.0.30-noble
     command:
       - mongod
@@ -288,7 +288,7 @@ services:
     networks:
       - sharded_network
 
-  shard2-replica:
+  shard2-replica: &shard2-replica
     image: mongo:8.0.30-noble
     command:
       - mongod
@@ -323,6 +323,20 @@ services:
     networks:
       - sharded_network
 
+  shard1-replica2:
+    <<: *shard1-replica
+    volumes:
+      - shard1_replica2_data:/data/db
+      - shard1_replica2_config:/data/configdb
+      - keyfile_data:/etc/mongodb-keyfile:ro
+
+  shard2-replica2:
+    <<: *shard2-replica
+    volumes:
+      - shard2_replica2_data:/data/db
+      - shard2_replica2_config:/data/configdb
+      - keyfile_data:/etc/mongodb-keyfile:ro
+
   shards-init:
     image: mongo:8.0.30-noble
     entrypoint:
@@ -344,6 +358,10 @@ services:
       shard1-replica:
         condition: service_healthy
       shard2-replica:
+        condition: service_healthy
+      shard1-replica2:
+        condition: service_healthy
+      shard2-replica2:
         condition: service_healthy
     restart: "no"
     networks:
@@ -453,6 +471,10 @@ volumes:
     name: sprint07_shard1_replica_data
   shard1_replica_config:
     name: sprint07_shard1_replica_config
+  shard1_replica2_data:
+    name: sprint07_shard1_replica2_data
+  shard1_replica2_config:
+    name: sprint07_shard1_replica2_config
   shard2_data:
     name: sprint07_shard2_data
   shard2_config:
@@ -461,6 +483,10 @@ volumes:
     name: sprint07_shard2_replica_data
   shard2_replica_config:
     name: sprint07_shard2_replica_config
+  shard2_replica2_data:
+    name: sprint07_shard2_replica2_data
+  shard2_replica2_config:
+    name: sprint07_shard2_replica2_config
 
 networks:
   sharded_network:

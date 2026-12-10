@@ -1,38 +1,24 @@
-function requireEnvironmentVariable(name) {
-  const value = process.env[name];
-
-  if (!value) {
-    throw new Error(`${name} is required`);
-  }
-
-  return value;
-}
-
-const databaseName = requireEnvironmentVariable("MONGO_APP_DATABASE");
-const collectionName = requireEnvironmentVariable("MONGO_DEMO_COLLECTION");
-const collection = db.getSiblingDB(databaseName)[collectionName];
-
-const report = collection.aggregate([
-  { $match: { eventType: "purchase" } },
+const report = db.order_intake_parameters.aggregate([
   {
     $lookup: {
-      from: "tenant_profiles",
-      localField: "tenantId",
-      foreignField: "tenantId",
-      as: "tenant"
+      from: "device_parameters",
+      localField: "device_profile_id",
+      foreignField: "_id",
+      as: "device"
     }
   },
-  { $unwind: "$tenant" },
+  { $unwind: "$device" },
   {
     $project: {
       _id: 0,
-      tenantId: 1,
-      tenantName: "$tenant.name",
-      createdAt: 1,
-      amount: 1
+      service_order_id: 1,
+      device_id: "$device.device_id",
+      category_id: "$device.category_id",
+      model: "$device.parameters.model",
+      reception_parameters: 1
     }
   },
-  { $sort: { tenantId: 1, createdAt: -1 } }
+  { $sort: { service_order_id: 1 } }
 ]).toArray();
 
 printjson(report);

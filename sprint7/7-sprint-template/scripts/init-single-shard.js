@@ -4,8 +4,8 @@ const memberHosts = (process.env.SHARD_MEMBERS || "")
   .map((value) => value.trim())
   .filter(Boolean);
 
-if (!replicaSetName || memberHosts.length !== 2) {
-  throw new Error("SHARD_REPLICA_SET and two SHARD_MEMBERS are required");
+if (!replicaSetName || memberHosts.length !== 3) {
+  throw new Error("SHARD_REPLICA_SET and three SHARD_MEMBERS are required");
 }
 
 let initialized = true;
@@ -44,6 +44,6 @@ if (!initialized) {
 
     printjson(rs.reconfig(configuration));
   } else {
-    print(`${replicaSetName} already contains both members.`);
+    print(`${replicaSetName} already contains all three members.`);
   }
 }
