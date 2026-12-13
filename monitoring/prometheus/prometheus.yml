@@ -1,0 +1,26 @@
+global:
+  scrape_interval: 5s
+  scrape_timeout: 4s
+
+scrape_configs:
+  - job_name: postgres
+    static_configs:
+      - targets: ["postgres-exporter:9187"]
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: "pg_up|dms_postgres_.*"
+        action: keep
+  - job_name: mongo
+    static_configs:
+      - targets: ["mongo-exporter:9216"]
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: "mongodb_up|mongodb_ss_uptime|mongodb_ss_opcounters|mongodb_ss_metrics_commands_(aggregate|find)_total"
+        action: keep
+  - job_name: redis
+    static_configs:
+      - targets: ["redis-exporter:9121"]
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: "redis_(up|uptime_in_seconds|commands_processed_total|memory_used_bytes|connected_clients)"
+        action: keep

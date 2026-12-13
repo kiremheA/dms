@@ -1,0 +1,42 @@
+services:
+  postgres:
+    volumes:
+      - ../sprint4/roles.sql:/demo/roles.sql:ro
+      - ../deployment/init-roles.sql:/docker-entrypoint-initdb.d/10-demo-roles.sql:ro
+  mongo:
+    volumes:
+      - ../sprint5/seed_mongo.js:/docker-entrypoint-initdb.d/10-definitions.js:ro
+  api:
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/metrics').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  desktop:
+    init: true
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile.desktop
+    environment:
+      DMS_PG_CONNINFO: host=postgres dbname=${POSTGRES_DB} user=app_user
+      DMS_PG_ANALYST_CONNINFO: host=postgres dbname=${POSTGRES_DB} user=app_analyst
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      DMS_MONGO_URI: mongodb://mongo:27017
+      DMS_MONGO_DB: ${MONGO_APP_DATABASE}
+    depends_on:
+      api: {condition: service_healthy}
+    ports:
+      - "127.0.0.1::6080"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:6080/vnc.html"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  generator:
+    build:
+      dockerfile: deployment/Dockerfile.experiment
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGTZ: UTC

@@ -1,0 +1,85 @@
+name: dms-rgr-monitoring
+
+# Compose resolves bind mounts relative to the first file, sprint8/compose.yaml.
+services:
+  postgres:
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+
+  postgres-monitor-init:
+    image: postgres:16.11-alpine
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER}
+      PGDATABASE: ${POSTGRES_DB}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      MONITOR_PASSWORD: ${MONITOR_PASSWORD:-dms-monitor-local}
+    volumes:
+      - ../monitoring/postgres/init.sql:/init.sql:ro
+    command: ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-f", "/init.sql"]
+
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.18.1
+    depends_on:
+      postgres-monitor-init: {condition: service_completed_successfully}
+    environment:
+      DATA_SOURCE_URI: postgres:5432/${POSTGRES_DB}?sslmode=disable&connect_timeout=2
+      DATA_SOURCE_USER: dms_monitor
+      DATA_SOURCE_PASS: ${MONITOR_PASSWORD:-dms-monitor-local}
+      PG_EXPORTER_EXTEND_QUERY_PATH: /queries.yaml
+    volumes:
+      - ../monitoring/postgres/queries.yaml:/queries.yaml:ro
+
+  mongo-exporter:
+    image: percona/mongodb_exporter:0.54.0
+    command: ["--mongodb.uri=mongodb://mongo:27017/?serverSelectionTimeoutMS=2000", "--collector.diagnosticdata"]
+
+  redis:
+    environment:
+      MONITOR_PASSWORD: ${MONITOR_PASSWORD:-dms-monitor-local}
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        app_hash=$$(printf '%s' "$$REDIS_APP_PASSWORD" | sha256sum | cut -d' ' -f1)
+        monitor_hash=$$(printf '%s' "$$MONITOR_PASSWORD" | sha256sum | cut -d' ' -f1)
+        sed "s/>__REDIS_APP_PASSWORD__/#$$app_hash/" /usr/local/etc/redis/users.acl.template > /tmp/users.acl
+        printf '\nuser dms_monitor on #%s +info +ping +client|setname +slowlog|len +slowlog|get +latency|latest\n' "$$monitor_hash" >> /tmp/users.acl
+        exec redis-server /usr/local/etc/redis/redis.conf
+
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.77.0
+    environment:
+      REDIS_ADDR: redis://redis:6379
+      REDIS_USER: dms_monitor
+      REDIS_PASSWORD: ${MONITOR_PASSWORD:-dms-monitor-local}
+      REDIS_EXPORTER_CONFIG_COMMAND: "-"
+      REDIS_EXPORTER_EXCLUDE_LATENCY_HISTOGRAM_METRICS: "true"
+      REDIS_EXPORTER_CONNECTION_TIMEOUT: 2s
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    volumes:
+      - ../monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "127.0.0.1:${PROMETHEUS_HOST_PORT:-9090}:9090"
+
+  grafana:
+    image: grafana/grafana:12.3.2
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/dms-dashboards/databases.json
+    volumes:
+      - ../monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../monitoring/grafana/dashboards:/etc/dms-dashboards:ro
+    ports:
+      - "127.0.0.1:${GRAFANA_HOST_PORT:-3000}:3000"
+
+volumes:
+  prometheus_data:

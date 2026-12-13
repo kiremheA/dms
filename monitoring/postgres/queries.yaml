@@ -1,0 +1,17 @@
+dms_postgres:
+  query: |
+    SELECT extract(epoch FROM pg_postmaster_start_time()) AS start_time_seconds,
+           d.xact_commit AS commits_total,
+           d.xact_rollback AS rollbacks_total,
+           (SELECT coalesce(sum(s.calls), 0)
+              FROM pg_stat_statements s
+             WHERE s.dbid = d.datid AND s.toplevel
+               AND s.userid = db.datdba) AS sql_calls_total
+      FROM pg_stat_database d
+      JOIN pg_database db ON db.oid = d.datid
+     WHERE d.datname = current_database()
+  metrics:
+    - start_time_seconds: {usage: GAUGE, description: "PostgreSQL process start time."}
+    - commits_total: {usage: COUNTER, description: "Committed transactions in the application database."}
+    - rollbacks_total: {usage: COUNTER, description: "Rolled back transactions in the application database."}
+    - sql_calls_total: {usage: COUNTER, description: "Top-level statements tracked for the application database owner."}

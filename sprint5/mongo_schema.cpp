@@ -31,8 +31,16 @@ void ensureCollection(mongocxx::database& db, const std::string& name,
 void ensureIndex(mongocxx::database& db, const std::string& collection,
                  const std::string& name, bsoncxx::document::view keys,
                  bool unique) {
+    // The HTTP API may already have created this index with MongoDB's default name.
+    std::string indexName = name;
+    for (auto&& existing : db[collection].list_indexes()) {
+        if (existing["key"].get_document().view() == keys) {
+            indexName = std::string(existing["name"].get_string().value);
+            break;
+        }
+    }
     auto index = make_document(
-        kvp("key", keys), kvp("name", name), kvp("unique", unique));
+        kvp("key", keys), kvp("name", indexName), kvp("unique", unique));
     auto command = make_document(
         kvp("createIndexes", collection),
         kvp("indexes", make_array(index.view())));

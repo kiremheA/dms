@@ -1,0 +1,691 @@
+{
+  "uid": "dms-databases",
+  "title": "Состояние БД сервисного центра",
+  "editable": false,
+  "schemaVersion": 40,
+  "version": 1,
+  "refresh": "5s",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "PostgreSQL · доступность",
+      "type": "stat",
+      "description": "Результат проверки подключения к базе. «Нет данных» означает, что Prometheus не получил метрику базы.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dms-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 8,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "pg_up{job=\"postgres\"} or on(job,instance) (up{job=\"postgres\"} * 0 - 1)",
+          "legendFormat": "PostgreSQL",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "index": 1,
+                  "text": "Недоступна",
+                  "color": "red"
+                },
+                "1": {
+                  "index": 2,
+                  "text": "Доступна",
+                  "color": "green"
+                },
+                "-1": {
+                  "index": 0,
+                  "text": "Нет данных",
+                  "color": "gray"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "gray",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 0
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 2,
+      "title": "PostgreSQL · uptime",
+      "type": "stat",
+      "description": "Время с момента запуска процесса базы.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dms-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 3,
+        "w": 8,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "time() - dms_postgres_start_time_seconds",
+          "legendFormat": "PostgreSQL",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "dtdurations",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 3,
+      "title": "MongoDB · доступность",
+      "type": "stat",
+      "description": "Результат проверки подключения к базе. «Нет данных» означает, что Prometheus не получил метрику базы.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dms-prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 0,
+        "w": 8,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "mongodb_up{job=\"mongo\"} or on(job,instance) (up{job=\"mongo\"} * 0 - 1)",
+          "legendFormat": "MongoDB",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "index": 1,
+                  "text": "Недоступна",
+                  "color": "red"
+                },
+                "1": {
+                  "index": 2,
+                  "text": "Доступна",
+                  "color": "green"
+                },
+                "-1": {
+                  "index": 0,
+                  "text": "Нет данных",
+                  "color": "gray"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "gray",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 0
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 4,
+      "title": "MongoDB · uptime",
+      "type": "stat",
+      "description": "Время с момента запуска процесса базы.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dms-prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 3,
+        "w": 8,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "mongodb_ss_uptime",
+          "legendFormat": "MongoDB",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "dtdurations",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 5,
+      "title": "Redis · доступность",
+      "type": "stat",
+      "description": "Результат проверки подключения к базе. «Нет данных» означает, что Prometheus не получил метрику базы.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dms-prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 8,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "redis_up{job=\"redis\"} or on(job,instance) (up{job=\"redis\"} * 0 - 1)",
+          "legendFormat": "Redis",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "index": 1,
+                  "text": "Недоступна",
+                  "color": "red"
+                },
+                "1": {
+                  "index": 2,
+                  "text": "Доступна",
+                  "color": "green"
+                },
+                "-1": {
+                  "index": 0,
+                  "text": "Нет данных",
+                  "color": "gray"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "gray",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 0
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 6,
+      "title": "Redis · uptime",
+      "type": "stat",
+      "description": "Время с момента запуска процесса базы.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dms-prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 3,
+        "w": 8,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "redis_uptime_in_seconds",
+          "legendFormat": "Redis",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "dtdurations",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 7,
+      "title": "PostgreSQL · SQL-запросы",
+      "type": "timeseries",
+      "description": "Количество выполнений SQL-команд верхнего уровня по данным pg_stat_statements для пользователя приложения в его базе.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dms-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 6,
+        "w": 8,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "increase(dms_postgres_sql_calls_total[1m])",
+          "legendFormat": "SQL-команд за 1 мин",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "placement": "bottom",
+          "displayMode": "list"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 8,
+      "title": "MongoDB · операции",
+      "type": "timeseries",
+      "description": "Выполнения команд find, aggregate и операций записи на сервере MongoDB.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dms-prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 6,
+        "w": 8,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "increase(mongodb_ss_metrics_commands_aggregate_total[1m])",
+          "legendFormat": "aggregate за 1 мин",
+          "instant": false,
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "increase(mongodb_ss_metrics_commands_find_total[1m])",
+          "legendFormat": "find за 1 мин",
+          "instant": false,
+          "range": true
+        },
+        {
+          "refId": "C",
+          "expr": "sum(increase(mongodb_ss_opcounters{legacy_op_type=~\"insert|update|delete\"}[1m]))",
+          "legendFormat": "записей за 1 мин",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "placement": "bottom",
+          "displayMode": "list"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 9,
+      "title": "Redis · команды",
+      "type": "timeseries",
+      "description": "Все обработанные сервером команды, включая служебные.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dms-prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 6,
+        "w": 8,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(redis_commands_processed_total[1m])",
+          "legendFormat": "команд/с",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "placement": "bottom",
+          "displayMode": "list"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "title": "PostgreSQL · транзакции",
+      "type": "timeseries",
+      "description": "Фиксации и откаты в базе приложения по данным pg_stat_database. Счётчик фиксаций включает чтение и служебные запросы.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dms-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 8,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "increase(dms_postgres_commits_total[1m])",
+          "legendFormat": "фиксаций за 1 мин",
+          "instant": false,
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "increase(dms_postgres_rollbacks_total[1m])",
+          "legendFormat": "откатов за 1 мин",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "placement": "bottom",
+          "displayMode": "list"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 11,
+      "title": "Redis · память",
+      "type": "stat",
+      "description": "Память, выделенная процессом Redis.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dms-prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 13,
+        "w": 8,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "redis_memory_used_bytes",
+          "legendFormat": "память",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 12,
+      "title": "Redis · клиенты",
+      "type": "stat",
+      "description": "Число подключённых клиентов по INFO clients.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dms-prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 16,
+        "w": 8,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "redis_connected_clients",
+          "legendFormat": "клиенты",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 13,
+      "title": "PostgreSQL · откаты за 5 мин",
+      "type": "stat",
+      "description": "Прирост счётчика откатов в базе приложения за последние пять минут. Значение округляется до целого.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dms-prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 13,
+        "w": 8,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "increase(dms_postgres_rollbacks_total[5m])",
+          "legendFormat": "откатов",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    }
+  ]
+}

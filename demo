@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+export POSTGRES_HOST_PORT=0 MONGO_HOST_PORT=0 REDIS_HOST_PORT=0
+export HTTP_HOST_PORT=0 GRAFANA_HOST_PORT=0 PROMETHEUS_HOST_PORT=0
+compose() {
+    docker compose -p "${COMPOSE_PROJECT_NAME:-dms-rgr-demo}" --env-file sprint8/.env.example \
+        -f sprint8/compose.yaml -f monitoring/compose.monitoring.yaml -f deployment/compose.yaml "$@"
+}
+case "${1:-}" in
+    up)
+        compose up -d --build --wait
+        printf 'Qt: http://%s/vnc.html?autoconnect=1&resize=scale\n' "$(compose port desktop 6080)"
+        printf 'API: http://%s\n' "$(compose port api 8080)"
+        ;;
+    experiment) compose up -d --wait postgres && compose run --build --rm generator ;;
+    down) compose down ;;
+    reset) compose --profile experiments down --volumes ;;
+    compose) shift; compose "$@" ;;
+    *) echo 'Использование: ./demo up | experiment | down | reset | compose ...' >&2; exit 2 ;;
+esac

@@ -1,0 +1,22 @@
+FROM debian:forky-slim
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    cmake g++ make qt6-base-dev libpq-dev libmongocxx-dev \
+    xvfb xauth x11vnc openbox novnc websockify fonts-dejavu-core curl xdotool \
+    && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends libmongoc-dev pkgconf \
+    && rm -rf /var/lib/apt/lists/*
+# Debian omits the v_noabi headers used by this Qt client.
+RUN curl -fsSL --retry 3 https://codeload.github.com/mongodb/mongo-cxx-driver/tar.gz/refs/tags/r4.2.0 -o /tmp/cxx.tgz \
+    && tar -xzf /tmp/cxx.tgz -C /tmp \
+    && cmake -S /tmp/mongo-cxx-driver-r4.2.0 -B /tmp/cxx-build -DBUILD_VERSION=4.2.0 -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=20 \
+    && cmake --build /tmp/cxx-build -j2 --target install && ldconfig \
+    && rm -rf /tmp/cxx.tgz /tmp/cxx-build /tmp/mongo-cxx-driver-r4.2.0
+WORKDIR /src
+COPY CMakeLists.txt .
+COPY app app
+COPY sprint5 sprint5
+COPY sprint6/*.cpp sprint6/
+RUN cmake -S . -B /build -DCMAKE_PREFIX_PATH=/usr/local -DCMAKE_BUILD_TYPE=Release && cmake --build /build --target dms_app -j2
+COPY deployment/desktop.sh /usr/local/bin/desktop
+ENV LANG=C.UTF-8
+CMD ["xvfb-run", "-a", "-s", "-screen 0 1440x900x24", "sh", "/usr/local/bin/desktop"]
