@@ -38,13 +38,15 @@ rgr exec -T postgres sh -c '
 
 ### Откаты
 
-На демонстрационных данных заявка № 3 уже выдана. Каждая попытка отмены возвращает `HTTP 409` и вызывает откат. Смотреть линию откатов на графике **«PostgreSQL · транзакции»** и карточку **«PostgreSQL · откаты за 5 мин»**.
+Выберите выданную заявку из текущих данных. Каждая попытка отмены возвращает `HTTP 409` и вызывает откат. Смотреть линию откатов на графике **«PostgreSQL · транзакции»** и карточку **«PostgreSQL · откаты за 5 мин»**.
 
 ```sh
+closed_order=$(rgr exec -T postgres sh -c 'exec psql -XAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" "$@"' sh \
+  -F ' ' -c "SELECT id, dispatcher_id FROM service_order WHERE status = 'issued' ORDER BY id LIMIT 1")
 for i in 1 2 3; do
   curl -sS -o /dev/null -w 'HTTP %{http_code}\n' \
-    -X POST "$api/orders/3/cancel" \
-    -H 'Content-Type: application/json' -d '{"dispatcherId":1}'
+    -X POST "$api/orders/${closed_order% *}/cancel" \
+    -H 'Content-Type: application/json' -d "{\"dispatcherId\":${closed_order#* }}"
 done
 ```
 

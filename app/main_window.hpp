@@ -26,7 +26,7 @@ struct Actor {
 class MainWindow final : public QMainWindow {
 public:
     MainWindow(PgDatabase& pg, mongocxx::database mongoDb, Actor actor);
-    static bool chooseActor(PgDatabase& pg, Actor& actor);
+    static bool chooseActor(PgDatabase& pg, Actor& actor, QWidget* parent = nullptr);
 
 private:
     PgDatabase& pg_;
@@ -41,6 +41,7 @@ private:
     int selectedOrderId_ = 0;
 
     void buildUi();
+    void switchActor();
     void updateActionStates();
     void refreshOrders();
     void showSelectedOrder();
@@ -67,6 +68,7 @@ private:
     void showOwnerReport();
     void setOrderStatus(int orderId, const QString& status, int changedBy);
     void closeCurrentAssignment(int orderId);
+    QVector<PgDatabase::Row> pendingWork(int orderId);
     double availablePart(int partId);
     double remainingPartPlan(int orderId, int partId);
     double reservedPartForOtherOrders(int orderId, int partId);

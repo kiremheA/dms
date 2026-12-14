@@ -5,6 +5,7 @@
 ```bash
 ./demo up
 rgr() { ./demo compose "$@"; }
+db() { rgr exec -T postgres sh -c 'exec psql -XAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" "$@"' sh "$@"; }
 rgr ps
 
 api="http://$(rgr port api 8080)"
@@ -16,8 +17,10 @@ printf 'Grafana: http://%s/d/dms-databases\n' "$(rgr port grafana 3000)"
 ## 2. Транзакционный сценарий — отмена заявки
 
 ```bash
-curl -fsS -w '\n' -X POST "$api/orders/2/cancel" \
-  -H 'Content-Type: application/json' -d '{"dispatcherId":1}'
+read -r order_id dispatcher_id < <(db -F ' ' -c \
+  "SELECT id, dispatcher_id FROM service_order WHERE status = 'in_repair' ORDER BY id LIMIT 1")
+curl -fsS -w '\n' -X POST "$api/orders/$order_id/cancel" \
+  -H 'Content-Type: application/json' -d "{\"dispatcherId\":$dispatcher_id}"
 ```
 
 ## 3. SQL-отчёт — ожидающие заявки по категориям
@@ -47,10 +50,13 @@ curl -fsS -w '\n' "$report"
 
 ```bash
 curl -fsS -w '\n' -X POST "$api/dispatch/queues/rebuild"
-redis_cli DEL dispatch:lease:1 >/dev/null
-curl -fsS -w '\n' -X POST "$api/dispatch/categories/2/claim" \
-  -H 'Content-Type: application/json' -d '{"dispatcherId":1}'
-redis_cli TTL dispatch:lease:1
+category_id=$(db -c "SELECT d.device_category_id FROM service_order o
+  JOIN device d ON d.id = o.device_id WHERE o.status = 'queued' ORDER BY o.id LIMIT 1")
+claim=$(curl -fsS -X POST "$api/dispatch/categories/$category_id/claim" \
+  -H 'Content-Type: application/json' -d "{\"dispatcherId\":$dispatcher_id}")
+printf '%s\n' "$claim"
+claimed_order=$(printf '%s\n' "$claim" | sed -nE 's/.*"serviceOrderId":([0-9]+).*/\1/p')
+test -n "$claimed_order" && redis_cli TTL "dispatch:lease:$claimed_order"
 ```
 
 ## 7. Отказ Redis и восстановление

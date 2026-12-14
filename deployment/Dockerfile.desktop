@@ -18,5 +18,6 @@ COPY sprint5 sprint5
 COPY sprint6/*.cpp sprint6/
 RUN cmake -S . -B /build -DCMAKE_PREFIX_PATH=/usr/local -DCMAKE_BUILD_TYPE=Release && cmake --build /build --target dms_app -j2
 COPY deployment/desktop.sh /usr/local/bin/desktop
+COPY deployment/desktop-keyboard.xkb /usr/local/share/dms-keyboard.xkb
 ENV LANG=C.UTF-8
 CMD ["xvfb-run", "-a", "-s", "-screen 0 1440x900x24", "sh", "/usr/local/bin/desktop"]

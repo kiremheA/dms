@@ -1,0 +1,9 @@
+FROM alpine:3.21 AS generator
+RUN apk add --no-cache g++
+COPY generator/main.cpp /src/main.cpp
+RUN g++ -O2 -static /src/main.cpp -o /dms-generator
+
+FROM postgres:16.11-alpine
+COPY --from=generator /dms-generator /usr/local/bin/dms-generator
+COPY generator/data /usr/local/share/dms-generator
+COPY --chmod=755 deployment/init-dev-data.sh /docker-entrypoint-initdb.d/00-init-dev-data.sh

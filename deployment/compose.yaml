@@ -1,6 +1,12 @@
 services:
   postgres:
-    volumes:
+    image: !reset null
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile.postgres
+    volumes: !override
+      - postgres_data:/var/lib/postgresql/data
+      - ../migrations:/migrations:ro
       - ../sprint4/roles.sql:/demo/roles.sql:ro
       - ../deployment/init-roles.sql:/docker-entrypoint-initdb.d/10-demo-roles.sql:ro
   mongo:

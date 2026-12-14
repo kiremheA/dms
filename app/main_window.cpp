@@ -1,12 +1,16 @@
 #include "main_window.hpp"
 
+#include <bsoncxx/builder/basic/document.hpp>
 #include <bsoncxx/json.hpp>
+#include <mongocxx/collection.hpp>
+#include <mongocxx/options/find.hpp>
 
 #include <QAbstractItemView>
 #include <QComboBox>
 #include <QDateEdit>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QFormLayout>
 #include <QGridLayout>
 #include <QHeaderView>
 #include <QHBoxLayout>
@@ -16,7 +20,9 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSet>
+#include <QSignalBlocker>
 #include <QSplitter>
 #include <QTableWidget>
 #include <QVBoxLayout>
@@ -24,8 +30,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <map>
+#include <optional>
 #include <stdexcept>
 
 namespace {
@@ -33,16 +41,6 @@ namespace {
 QString envValue(const char* key) {
     const char* value = std::getenv(key);
     return value ? QString::fromUtf8(value) : QString();
-}
-
-QString roleName(AppRole role) {
-    switch (role) {
-    case AppRole::Client: return "client";
-    case AppRole::Dispatcher: return "dispatcher";
-    case AppRole::Master: return "master";
-    case AppRole::Owner: return "owner";
-    }
-    return {};
 }
 
 QString roleLabel(AppRole role) {
@@ -91,33 +89,182 @@ QString jsonFor(const bsoncxx::document::value& value, const char* field) {
     return "{}";
 }
 
+QString parameterText(bsoncxx::document::element value) {
+    if (!value) return {};
+    switch (value.type()) {
+    case bsoncxx::type::k_string: return QString::fromUtf8(value.get_string().value);
+    case bsoncxx::type::k_int32: return QString::number(value.get_int32().value);
+    case bsoncxx::type::k_int64: return QString::number(value.get_int64().value);
+    case bsoncxx::type::k_double: return QString::number(value.get_double().value, 'g', 17);
+    default: return {};
+    }
+}
+
+std::optional<bsoncxx::document::value> editParameters(
+    QWidget* parent, mongocxx::database& db, int categoryId, const char* scope,
+    const QString& title, std::optional<bsoncxx::document::view> existing = std::nullopt) {
+    using bsoncxx::builder::basic::kvp;
+    using bsoncxx::builder::basic::make_document;
+    const auto initial = existing.value_or(bsoncxx::document::view{});
+    static const QHash<QString, QString> labels = {
+        {"model", "Модель"}, {"os", "Операционная система"},
+        {"memory_gb", "Память, ГБ"}, {"screen_condition", "Состояние экрана"},
+        {"external_condition", "Внешнее состояние"}
+    };
+    static const QHash<QString, QString> examples = {
+        {"model", "Марка и название модели"}, {"os", "Например, Windows 11"},
+        {"memory_gb", "Например, 8"}, {"screen_condition", "Например, трещина в углу"},
+        {"external_condition", "Например, без видимых повреждений"}
+    };
+    struct Field {
+        std::string name;
+        QString label;
+        QString type;
+        bool required;
+        QLineEdit* input = nullptr;
+        QComboBox* choice = nullptr;
+    };
+
+    QDialog dialog(parent);
+    dialog.setWindowTitle(title);
+    dialog.setMinimumWidth(420);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* form = new QFormLayout;
+    QVector<Field> fields;
+    QSet<QString> fieldNames;
+    bool hasRequired = false;
+    const auto filter = make_document(kvp("scope", scope), kvp("category_ids", categoryId));
+    mongocxx::options::find options;
+    options.sort(make_document(kvp("required", -1), kvp("name", 1)));
+    for (const auto& definition : db["parameter_definitions"].find(filter.view(), options)) {
+        const QString name = parameterText(definition["name"]);
+        const bool required = definition["required"].get_bool().value;
+        Field field{name.toStdString(), labels.value(name, QString(name).replace('_', ' ')),
+                    parameterText(definition["type"]), required};
+        const auto previous = initial[field.name];
+        if (name == "screen_condition" && !previous && !required) continue;
+        QWidget* editor;
+        if (field.type == "boolean") {
+            field.choice = new QComboBox;
+            field.choice->addItems({"Не указано", "Да", "Нет"});
+            if (previous && previous.type() == bsoncxx::type::k_bool)
+                field.choice->setCurrentIndex(previous.get_bool().value ? 1 : 2);
+            editor = field.choice;
+        } else {
+            const QString text = existing && name == "external_condition" && !previous
+                ? QString("Не зафиксировано при приёме") : parameterText(previous);
+            field.input = new QLineEdit(text);
+            field.input->setPlaceholderText(examples.value(name));
+            editor = field.input;
+        }
+        form->addRow(required ? field.label + " *" : field.label, editor);
+        fields.append(std::move(field));
+        fieldNames.insert(name);
+        hasRequired |= required;
+    }
+    if (fields.isEmpty() && initial.empty()) {
+        delete form;
+        return make_document();
+    }
+    if (hasRequired) layout->addWidget(new QLabel("Поля со звёздочкой обязательны."));
+    layout->addLayout(form);
+
+    QStringList obsolete;
+    for (const auto& value : initial) {
+        const QString name = QString::fromUtf8(value.key());
+        if (!fieldNames.contains(name)) obsolete << labels.value(name, name);
+    }
+    if (!obsolete.isEmpty()) {
+        auto* note = new QLabel(QString("При сохранении будут удалены поля, недоступные для этой категории (%1).")
+                                    .arg(obsolete.join(", ")));
+        note->setTextFormat(Qt::PlainText);
+        note->setWordWrap(true);
+        layout->addWidget(note);
+    }
+
+    auto* error = new QLabel;
+    error->setWordWrap(true);
+    error->hide();
+    layout->addWidget(error);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
+    buttons->button(QDialogButtonBox::Save)->setText("Сохранить");
+    buttons->button(QDialogButtonBox::Cancel)->setText("Отмена");
+    layout->addWidget(buttons);
+
+    std::optional<bsoncxx::document::value> result;
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        bsoncxx::builder::basic::document document;
+        for (const auto& field : fields) {
+            const QString text = field.input ? field.input->text() : QString();
+            if (field.choice && field.choice->currentIndex() > 0) {
+                document.append(kvp(field.name, field.choice->currentIndex() == 1));
+            } else if (text.trimmed().isEmpty()) {
+                if (!field.required) continue;
+                error->setText(QString("Заполните поле «%1».").arg(field.label));
+                error->show();
+                if (field.input) field.input->setFocus();
+                else field.choice->setFocus();
+                return;
+            } else if (field.type == "number") {
+                const auto previous = initial[field.name];
+                if (previous && text == parameterText(previous) &&
+                    (previous.type() == bsoncxx::type::k_int32 || previous.type() == bsoncxx::type::k_int64 ||
+                     previous.type() == bsoncxx::type::k_double)) {
+                    document.append(kvp(field.name, previous.get_value()));
+                    continue;
+                }
+                bool ok = false;
+                const auto integer = text.toLongLong(&ok);
+                if (ok) {
+                    document.append(kvp(field.name, static_cast<std::int64_t>(integer)));
+                    continue;
+                }
+                const double number = QString(text).replace(',', '.').toDouble(&ok);
+                if (!ok || !std::isfinite(number)) {
+                    error->setText(QString("Введите число в поле «%1».").arg(field.label));
+                    error->show();
+                    field.input->setFocus();
+                    return;
+                }
+                document.append(kvp(field.name, number));
+            } else {
+                document.append(kvp(field.name, text.toStdString()));
+            }
+        }
+        result.emplace(document.extract());
+        dialog.accept();
+    });
+    dialog.exec();
+    return result;
+}
+
 QString formatMoney(double value) {
     return QString::number(value, 'f', 2);
 }
 
 }
 
-bool MainWindow::chooseActor(PgDatabase& pg, Actor& actor) {
-    QDialog dialog;
+bool MainWindow::chooseActor(PgDatabase& pg, Actor& actor, QWidget* parent) {
+    QDialog dialog(parent);
     dialog.setWindowTitle("Демонстрационный пользователь");
     auto* layout = new QVBoxLayout(&dialog);
     layout->addWidget(new QLabel("Выбрать пользователя и его роль для демонстрации:"));
     auto* combo = new QComboBox;
     layout->addWidget(combo);
+    QVector<Actor> candidates;
 
     const auto staff = pg.query(
         "SELECT id, full_name, role FROM staff ORDER BY role, full_name");
     for (const auto& row : staff) {
         const AppRole role = parseStaffRole(row.value("role"));
-        combo->addItem(QString("%1 — %2").arg(roleLabel(role), row.value("full_name")),
-                       QString("staff:%1:%2:%3")
-                           .arg(row.value("id"), roleName(role), row.value("full_name")));
+        candidates.append({intValue(row, "id"), role, row.value("full_name")});
+        combo->addItem(QString("%1 — %2").arg(roleLabel(role), row.value("full_name")));
     }
     const auto customers = pg.query("SELECT id, full_name FROM customer ORDER BY full_name");
     for (const auto& row : customers) {
-        combo->addItem(QString("Клиент — %1").arg(row.value("full_name")),
-                       QString("customer:%1:client:%2")
-                           .arg(row.value("id"), row.value("full_name")));
+        candidates.append({intValue(row, "id"), AppRole::Client, row.value("full_name")});
+        combo->addItem(QString("Клиент — %1").arg(row.value("full_name")));
     }
     if (combo->count() == 0) {
         QMessageBox::warning(&dialog, "Нет пользователей",
@@ -131,16 +278,13 @@ bool MainWindow::chooseActor(PgDatabase& pg, Actor& actor) {
     layout->addWidget(buttons);
     if (dialog.exec() != QDialog::Accepted) return false;
 
-    const QStringList parts = combo->currentData().toString().split(':');
-    if (parts.size() != 4) return false;
-    actor.id = parts[1].toInt();
-    actor.role = parts[2] == "client" ? AppRole::Client : parseStaffRole(parts[2]);
-    actor.name = parts[3];
+    actor = candidates.at(combo->currentIndex());
     return true;
 }
 
 MainWindow::MainWindow(PgDatabase& pg, mongocxx::database mongoDb, Actor actor)
     : pg_(pg), mongoDb_(std::move(mongoDb)), mongo_(mongoDb_), actor_(std::move(actor)) {
+    resize(1280, 760);
     buildUi();
     refreshOrders();
 }
@@ -151,7 +295,7 @@ int MainWindow::selectedOrder() const { return selectedOrderId_; }
 
 void MainWindow::buildUi() {
     setWindowTitle("Сервисный центр — заявки");
-    resize(1280, 760);
+    actions_.clear();
 
     auto* root = new QWidget(this);
     auto* rootLayout = new QVBoxLayout(root);
@@ -160,42 +304,51 @@ void MainWindow::buildUi() {
                                         .arg(roleLabel(actor_.role), actor_.name));
     header->addWidget(sessionLabel);
     header->addStretch();
+    auto* switchButton = new QPushButton("Сменить пользователя");
+    header->addWidget(switchButton);
+    connect(switchButton, &QPushButton::clicked, this, [this] { switchActor(); });
     rootLayout->addLayout(header);
 
     auto* actionsLayout = new QGridLayout;
     int actionIndex = 0;
     const auto addAction = [this, actionsLayout, &actionIndex](const QString& key,
-                                                               const QString& label,
+                                                               const QString& label, bool availableForRole,
                                                                auto callback) {
+        if (!availableForRole) return;
         auto* button = new QPushButton(label);
         actions_.insert(key, button);
         actionsLayout->addWidget(button, actionIndex / 6, actionIndex % 6);
         ++actionIndex;
         connect(button, &QPushButton::clicked, this, callback);
     };
-    addAction("new", "Новая заявка", [this] { createOrder(); });
-    addAction("register_device", "Клиент и устройство", [this] { registerDevice(); });
-    addAction("assign", "Назначить / переназначить", [this] { assignMaster(); });
-    addAction("diagnosis", "Диагностика", [this] { recordDiagnosis(); });
-    addAction("estimate", "Новая версия сметы", [this] { createEstimate(); });
-    addAction("approve", "Согласовать смету", [this] { approveEstimate(); });
-    addAction("work", "Зафиксировать работу", [this] { addWork(); });
-    addAction("writeoff", "Списать запчасть", [this] { writeOffPart(); });
-    addAction("receive", "Поступление запчасти", [this] { receivePart(); });
-    addAction("correct", "Корректировка движения", [this] { correctMovement(); });
-    addAction("finish", "Завершить ремонт", [this] { finishRepair(); });
-    addAction("cancel", "Отменить заявку", [this] { cancelOrder(); });
-    addAction("invoice", "Счёт / оплата", [this] { issueInvoiceAndPay(); });
-    addAction("issue", "Выдать технику", [this] { issueOrder(); });
-    addAction("device_params", "Параметры устройства", [this] { manageDeviceParameters(); });
-    addAction("intake_params", "Параметры приёма", [this] { manageIntakeParameters(); });
-    addAction("report", "Отчёт владельца", [this] { showOwnerReport(); });
+    const bool dispatcher = hasRole(AppRole::Dispatcher);
+    const bool master = hasRole(AppRole::Master);
+    const bool client = hasRole(AppRole::Client);
+    const bool owner = hasRole(AppRole::Owner);
+    addAction("new", "Новая заявка", dispatcher, [this] { createOrder(); });
+    addAction("register_device", "Клиент и устройство", dispatcher, [this] { registerDevice(); });
+    addAction("assign", "Назначить / переназначить", dispatcher, [this] { assignMaster(); });
+    addAction("diagnosis", "Диагностика", master, [this] { recordDiagnosis(); });
+    addAction("estimate", "Новая версия сметы", master || dispatcher || owner, [this] { createEstimate(); });
+    addAction("approve", "Согласовать смету", client, [this] { approveEstimate(); });
+    addAction("work", "Зафиксировать работу", master, [this] { addWork(); });
+    addAction("writeoff", "Списать запчасть", master, [this] { writeOffPart(); });
+    addAction("receive", "Поступление запчасти", dispatcher || owner, [this] { receivePart(); });
+    addAction("correct", "Корректировка движения", dispatcher || owner, [this] { correctMovement(); });
+    addAction("finish", "Завершить ремонт", master, [this] { finishRepair(); });
+    addAction("cancel", "Отменить заявку", dispatcher || client, [this] { cancelOrder(); });
+    addAction("invoice", "Счёт / оплата", dispatcher, [this] { issueInvoiceAndPay(); });
+    addAction("issue", "Выдать технику", dispatcher, [this] { issueOrder(); });
+    addAction("device_params", "Параметры устройства", dispatcher, [this] { manageDeviceParameters(); });
+    addAction("intake_params", "Параметры приёма", dispatcher, [this] { manageIntakeParameters(); });
+    addAction("report", "Отчёт владельца", owner, [this] { showOwnerReport(); });
     rootLayout->addLayout(actionsLayout);
 
     auto* searchLayout = new QHBoxLayout;
     searchLayout->addWidget(new QLabel("Поиск заявки:"));
     orderSearch_ = new QLineEdit;
-    orderSearch_->setPlaceholderText("номер, клиент или серийный номер");
+    orderSearch_->setPlaceholderText("№ заявки, имя клиента или серийный номер");
+    orderSearch_->setToolTip("Число ищет точный номер заявки. Для поиска по цифрам серийного номера введите SN:789.");
     auto* searchButton = new QPushButton("Найти");
     searchLayout->addWidget(orderSearch_, 1);
     searchLayout->addWidget(searchButton);
@@ -228,6 +381,16 @@ void MainWindow::buildUi() {
     });
 }
 
+void MainWindow::switchActor() {
+    try {
+        Actor nextActor;
+        if (!chooseActor(pg_, nextActor, this)) return;
+        actor_ = std::move(nextActor);
+        buildUi();
+        refreshOrders();
+    } catch (const std::exception& error) { showError(QString::fromUtf8(error.what())); }
+}
+
 void MainWindow::refreshOrders() {
     QString base =
         "SELECT o.id, o.status, c.full_name AS customer, d.serial_number, dc.name AS category, "
@@ -254,16 +417,40 @@ void MainWindow::refreshOrders() {
     }
     const QString search = orderSearch_->text().trimmed();
     if (!search.isEmpty()) {
+        static const QRegularExpression orderNumber(R"(^(?:№\s*)?([0-9]+)$)");
+        constexpr QLatin1StringView serialPrefix("SN:");
+        const auto match = orderNumber.match(search);
         const int parameterIndex = params.size() + 1;
-        conditions << QString("(o.id::text ILIKE $%1 OR c.full_name ILIKE $%1 "
-                              "OR d.serial_number ILIKE $%1)").arg(parameterIndex);
-        params << ("%" + search + "%");
+        if (match.hasMatch()) {
+            bool valid = false;
+            const int id = match.captured(1).toInt(&valid);
+            if (valid) {
+                conditions << QString("o.id=$%1").arg(parameterIndex);
+                params << QString::number(id);
+            } else {
+                conditions << "FALSE";
+            }
+        } else if (search.startsWith(serialPrefix, Qt::CaseInsensitive)) {
+            const QString serial = search.mid(serialPrefix.size()).trimmed();
+            if (serial.isEmpty()) {
+                conditions << "FALSE";
+            } else {
+                conditions << QString("d.serial_number ILIKE $%1").arg(parameterIndex);
+                params << ("%" + serial + "%");
+            }
+        } else {
+            conditions << QString("(c.full_name ILIKE $%1 OR d.serial_number ILIKE $%1)").arg(parameterIndex);
+            params << ("%" + search + "%");
+        }
     }
     if (!conditions.isEmpty()) sql += "WHERE " + conditions.join(" AND ") + " ";
     sql += "ORDER BY o.created_at DESC, o.id DESC LIMIT 250";
     const auto rows = pg_.query(sql, params);
+    const QSignalBlocker blockSelection(orders_);
+    int nextRow = 0;
     orders_->setRowCount(rows.size());
     for (int i = 0; i < rows.size(); ++i) {
+        if (rows[i].value("id").toInt() == selectedOrderId_) nextRow = i;
         const QStringList columns = {"id", "status", "customer", "serial_number",
                                      "category", "deadline", "master"};
         for (int j = 0; j < columns.size(); ++j) {
@@ -274,11 +461,8 @@ void MainWindow::refreshOrders() {
             orders_->setItem(i, j, item);
         }
     }
-    if (orders_->rowCount() > 0) orders_->selectRow(0);
-    else {
-        selectedOrderId_ = 0;
-        details_->clear();
-    }
+    if (orders_->rowCount() > 0) orders_->selectRow(nextRow);
+    showSelectedOrder();
     updateActionStates();
 }
 
@@ -446,21 +630,32 @@ void MainWindow::showSelectedOrder() {
 }
 
 void MainWindow::updateActionStates() {
-    if (!actions_.contains("new")) return;
-    QString status;
+    PgDatabase::Row order;
     if (selectedOrderId_ > 0) {
-        const auto row = pg_.query("SELECT status FROM service_order WHERE id=$1",
-                                   {QString::number(selectedOrderId_)});
-        if (!row.isEmpty()) status = row.first().value("status");
+        const auto rows = pg_.query(
+            "SELECT o.status, o.order_type, "
+            "EXISTS (SELECT 1 FROM estimate_version v WHERE v.estimate_id=e.id AND v.status='draft') AS draft, "
+            "EXISTS (SELECT 1 FROM estimate_version v WHERE v.estimate_id=e.id AND v.status='agreed') AS agreed, "
+            "COALESCE(p.amount=i.amount, false) AS paid, "
+            "(i.id IS NOT NULL OR EXISTS (SELECT 1 FROM work WHERE service_order_id=o.id) OR "
+            "EXISTS (SELECT 1 FROM part_movement WHERE service_order_id=o.id AND movement_type='writeoff')) AS billable "
+            "FROM service_order o LEFT JOIN estimate e ON e.service_order_id=o.id "
+            "LEFT JOIN invoice i ON i.service_order_id=o.id LEFT JOIN payment p ON p.invoice_id=i.id "
+            "WHERE o.id=$1", {QString::number(selectedOrderId_)});
+        if (!rows.isEmpty()) order = rows.first();
     }
+    const QString status = order.value("status");
     const bool currentMaster = selectedOrderId_ > 0 && isCurrentMaster(selectedOrderId_);
-    const bool active = status != "issued" && status != "cancelled" && !status.isEmpty();
+    const bool ready = status == "ready_for_pickup";
+    const bool active = !status.isEmpty() && status != "issued" && status != "cancelled" && !ready;
+    const bool repairing = status == "in_repair";
+    const bool awaitingApproval = status == "awaiting_approval";
+    const bool draft = order.value("draft") == "t";
+    const bool agreed = order.value("agreed") == "t";
     const auto set = [this](const QString& name, bool enabled) {
-        actions_.value(name)->setEnabled(enabled);
+        if (auto* button = actions_.value(name)) button->setEnabled(enabled);
     };
-    set("new", hasRole(AppRole::Dispatcher));
-    set("register_device", hasRole(AppRole::Dispatcher));
-    set("assign", hasRole(AppRole::Dispatcher) && (status == "queued" || active));
+    set("assign", active);
     bool assignmentNeedsDiagnosis = false;
     if (currentMaster) {
         const auto rows = pg_.query(
@@ -470,28 +665,33 @@ void MainWindow::updateActionStates() {
             {QString::number(selectedOrderId_), QString::number(actor_.id)});
         assignmentNeedsDiagnosis = !rows.isEmpty();
     }
-    set("diagnosis", hasRole(AppRole::Master) && currentMaster && assignmentNeedsDiagnosis &&
-                      (status == "diagnosis" || status == "awaiting_approval" ||
-                       status == "in_repair" || status == "awaiting_part"));
-    set("estimate", (hasRole(AppRole::Master) && currentMaster &&
-                      (status == "awaiting_approval" || status == "in_repair")) ||
-                     ((hasRole(AppRole::Dispatcher) || hasRole(AppRole::Owner)) &&
-                      status == "ready_for_pickup"));
-    set("approve", hasRole(AppRole::Client) &&
-                    (status == "awaiting_approval" || status == "in_repair" ||
-                     status == "ready_for_pickup"));
-    set("work", hasRole(AppRole::Master) && currentMaster && status == "in_repair");
-    set("writeoff", hasRole(AppRole::Master) && currentMaster && status == "in_repair");
-    set("receive", hasRole(AppRole::Dispatcher) || hasRole(AppRole::Owner));
-    set("correct", hasRole(AppRole::Dispatcher) || hasRole(AppRole::Owner));
-    set("finish", hasRole(AppRole::Master) && currentMaster && status == "in_repair");
-    set("cancel", active && (hasRole(AppRole::Dispatcher) || hasRole(AppRole::Client)));
-    set("invoice", (hasRole(AppRole::Dispatcher) || hasRole(AppRole::Owner)) &&
-                    (status == "ready_for_pickup" || status == "cancelled"));
-    set("issue", hasRole(AppRole::Dispatcher) && status == "ready_for_pickup");
-    set("device_params", hasRole(AppRole::Dispatcher) && selectedOrderId_ > 0);
-    set("intake_params", hasRole(AppRole::Dispatcher) && selectedOrderId_ > 0);
-    set("report", hasRole(AppRole::Owner));
+    set("diagnosis", assignmentNeedsDiagnosis &&
+                     (status == "diagnosis" || awaitingApproval || repairing || status == "awaiting_part"));
+    set("estimate", hasRole(AppRole::Master) ? currentMaster && (awaitingApproval || repairing) : ready);
+    set("approve", draft && (awaitingApproval || repairing || (ready && agreed)));
+    const bool canRecord = currentMaster && repairing && agreed && !draft;
+    QVector<PgDatabase::Row> remainingWork;
+    bool partsLeft = false;
+    if (canRecord) {
+        remainingWork = pendingWork(selectedOrderId_);
+        const auto parts = pg_.query(
+            "SELECT DISTINCT l.part_id FROM estimate e JOIN estimate_version v ON v.estimate_id=e.id "
+            "AND v.status='agreed' JOIN estimate_line l ON l.estimate_version_id=v.id "
+            "AND l.line_type='part' WHERE e.service_order_id=$1", {QString::number(selectedOrderId_)});
+        partsLeft = std::any_of(parts.cbegin(), parts.cend(), [this](const auto& part) {
+            return remainingPartPlan(selectedOrderId_, intValue(part, "part_id")) > 0.0001;
+        });
+    }
+    set("work", std::any_of(remainingWork.cbegin(), remainingWork.cend(), [](const auto& line) {
+        return line.value("remaining").toDouble() >= 1.0;
+    }));
+    set("writeoff", canRecord && partsLeft);
+    set("finish", canRecord && remainingWork.isEmpty() && !partsLeft);
+    set("cancel", active);
+    set("invoice", ready || (status == "cancelled" && order.value("billable") == "t"));
+    set("issue", ready && !draft && (order.value("order_type") == "warranty" || order.value("paid") == "t"));
+    set("device_params", !status.isEmpty());
+    set("intake_params", !status.isEmpty());
 }
 
 bool MainWindow::isCurrentMaster(int orderId) const {
@@ -566,10 +766,8 @@ void MainWindow::registerDevice() {
             this, "Устройство", "Серийный номер:", QLineEdit::Normal, {}, &ok);
         if (!ok) return;
         if (serial.trimmed().isEmpty()) throw std::runtime_error("Нужно указать серийный номер устройства.");
-        const QString parameters = QInputDialog::getMultiLineText(
-            this, "Профиль MongoDB", "Постоянные параметры устройства (JSON-объект):", "{}", &ok);
-        if (!ok) return;
-        const auto parameterDocument = bsoncxx::from_json(parameters.toStdString());
+        const auto parameters = editParameters(this, mongoDb_, categoryId, "device", "Параметры устройства");
+        if (!parameters) return;
 
         QString deviceId;
         bool profileCreated = false;
@@ -585,7 +783,7 @@ void MainWindow::registerDevice() {
                 "INSERT INTO device(customer_id,device_category_id,serial_number) VALUES($1,$2,$3) RETURNING id",
                 {customerId, QString::number(categoryId), serial.trimmed()});
             deviceId = device.first().value("id");
-            mongo_.createDeviceParameters(deviceId.toInt(), categoryId, parameterDocument.view());
+            mongo_.createDeviceParameters(deviceId.toInt(), categoryId, parameters->view());
             profileCreated = true;
             pg_.exec("COMMIT");
         } catch (...) {
@@ -660,27 +858,26 @@ void MainWindow::createOrder() {
         if (symptom.trimmed().isEmpty()) throw std::runtime_error("Нельзя создать заявку без симптома неисправности.");
 
         auto profile = mongo_.readDeviceParameters(deviceId);
-        if (!profile) {
-            const QString profileJson = QInputDialog::getMultiLineText(
-                this, "Профиль устройства MongoDB",
-                "Параметры устройства (JSON-объект):", "{}", &ok);
-            if (!ok) return;
-            auto profileValue = bsoncxx::from_json(profileJson.toStdString());
-            mongo_.createDeviceParameters(deviceId, categoryId, profileValue.view());
+        if (profile && profile->view()["category_id"].get_int32().value != categoryId)
+            throw std::runtime_error("Категория MongoDB-профиля не совпадает с категорией устройства в PostgreSQL.");
+        if (!profile || profile->view()["parameters"].get_document().view().empty()) {
+            const auto parameters = editParameters(this, mongoDb_, categoryId, "device", "Параметры устройства");
+            if (!parameters) return;
+            if (profile) {
+                if (!mongo_.updateDeviceParameters(deviceId, parameters->view()))
+                    throw std::runtime_error("Профиль устройства не обновлён.");
+            } else {
+                mongo_.createDeviceParameters(deviceId, categoryId, parameters->view());
+            }
             profile = mongo_.readDeviceParameters(deviceId);
+        } else if (!mongo_.updateDeviceParameters(
+                       deviceId, profile->view()["parameters"].get_document().view())) {
+            throw std::runtime_error("Параметры устройства не прошли повторную проверку.");
         }
         if (!profile) throw std::runtime_error("Профиль устройства не удалось сохранить в MongoDB.");
-        if (profile->view()["category_id"].get_int32().value != categoryId)
-            throw std::runtime_error("Категория MongoDB-профиля не совпадает с категорией устройства в PostgreSQL.");
-        if (!mongo_.updateDeviceParameters(
-                deviceId, profile->view()["parameters"].get_document().view()))
-            throw std::runtime_error("Параметры устройства не прошли повторную проверку.");
 
-        const QString intakeJson = QInputDialog::getMultiLineText(
-            this, "Параметры приёма MongoDB",
-            "Параметры этого приёма (JSON-объект):", "{}", &ok);
-        if (!ok) return;
-        auto intakeValue = bsoncxx::from_json(intakeJson.toStdString());
+        const auto intake = editParameters(this, mongoDb_, categoryId, "intake", "Параметры приёма");
+        if (!intake) return;
 
         int orderId = 0;
         bool intakeCreated = false;
@@ -700,7 +897,7 @@ void MainWindow::createOrder() {
                      "VALUES($1,'queued',$2)",
                      {QString::number(orderId), QString::number(actor_.id)});
             mongo_.createOrderIntakeParameters(
-                orderId, profile->view()["_id"].get_oid().value, intakeValue.view());
+                orderId, profile->view()["_id"].get_oid().value, intake->view());
             intakeCreated = true;
             pg_.exec("COMMIT");
         } catch (...) {
@@ -1131,7 +1328,7 @@ void MainWindow::approveEstimate() {
             "WHERE estimate_version_id=$1 AND line_type='part' GROUP BY part_id",
             {drafts.first().value("id")});
         const auto currentAgreed = pg_.query(
-            "SELECT id FROM estimate_version v JOIN estimate e ON e.id=v.estimate_id "
+            "SELECT v.id FROM estimate_version v JOIN estimate e ON e.id=v.estimate_id "
             "WHERE e.service_order_id=$1 AND v.status='agreed'",
             {QString::number(orderId)});
         if (status == "ready_for_pickup" && currentAgreed.isEmpty())
@@ -1153,8 +1350,11 @@ void MainWindow::approveEstimate() {
             pg_.exec("UPDATE estimate_version SET status='superseded' "
                      "WHERE estimate_id=(SELECT id FROM estimate WHERE service_order_id=$1) "
                      "AND status='agreed'", {QString::number(orderId)});
-            pg_.exec("UPDATE estimate_version SET status='agreed',agreed_at=now() WHERE id=$1 AND status='draft'",
-                     {drafts.first().value("id")});
+            const auto accepted = pg_.query(
+                "UPDATE estimate_version SET status='agreed',agreed_at=now() "
+                "WHERE id=$1 AND status='draft' RETURNING id", {drafts.first().value("id")});
+            if (accepted.isEmpty())
+                throw std::runtime_error("Черновик сметы изменился. Откройте актуальную версию.");
             if (status == "awaiting_approval" || status == "in_repair") {
                 bool missingPart = false;
                 for (const auto& line : draftLines) {
@@ -1178,7 +1378,7 @@ void MainWindow::approveEstimate() {
                     }
                 }
                 const QString nextStatus = missingPart ? "awaiting_part" : "in_repair";
-                if (nextStatus != status) setOrderStatus(orderId, nextStatus, actor_.id);
+                if (nextStatus != status) setOrderStatus(orderId, nextStatus, 0);
             }
             pg_.exec("COMMIT");
         } catch (...) {
@@ -1188,6 +1388,20 @@ void MainWindow::approveEstimate() {
         if (status == "ready_for_pickup") refreshInvoice(orderId);
         refreshOrders();
     } catch (const std::exception& error) { showError(QString::fromUtf8(error.what())); }
+}
+
+QVector<PgDatabase::Row> MainWindow::pendingWork(int orderId) {
+    return pg_.query(
+        "SELECT v.id AS version_id,ws.id,ws.name,round(sum(l.planned_qty*l.planned_price)/sum(l.planned_qty),2) AS agreed_price,"
+        "sum(l.planned_qty)-COALESCE(w.done,0) AS remaining "
+        "FROM estimate e JOIN estimate_version v ON v.estimate_id=e.id AND v.status='agreed' "
+        "JOIN estimate_line l ON l.estimate_version_id=v.id AND l.line_type='service' "
+        "JOIN work_service ws ON ws.id=l.work_service_id "
+        "LEFT JOIN (SELECT work_service_id,count(*) AS done FROM work "
+        "WHERE service_order_id=$1 GROUP BY work_service_id) w ON w.work_service_id=ws.id "
+        "WHERE e.service_order_id=$1 GROUP BY v.id,ws.id,ws.name,w.done "
+        "HAVING sum(l.planned_qty)>COALESCE(w.done,0) ORDER BY ws.name",
+        {QString::number(orderId)});
 }
 
 void MainWindow::addWork() {
@@ -1206,23 +1420,10 @@ void MainWindow::addWork() {
             "WHERE e.service_order_id=$1 AND v.status='draft'",
             {QString::number(orderId)});
         if (!draft.isEmpty()) throw std::runtime_error("Сначала нужно согласовать новую версию сметы.");
-        const auto lines = pg_.query(
-            "SELECT ws.id,ws.name,sum(l.planned_qty* l.planned_price)/sum(l.planned_qty) AS agreed_price,"
-            "sum(l.planned_qty) AS planned "
-            "FROM estimate e JOIN estimate_version v ON v.estimate_id=e.id AND v.status='agreed' "
-            "JOIN estimate_line l ON l.estimate_version_id=v.id AND l.line_type='service' "
-            "JOIN work_service ws ON ws.id=l.work_service_id "
-            "WHERE e.service_order_id=$1 GROUP BY ws.id,ws.name ORDER BY ws.name",
-            {QString::number(orderId)});
-        if (lines.isEmpty()) throw std::runtime_error("В согласованной смете нет услуг.");
         QStringList labels;
         QHash<QString, PgDatabase::Row> lineByLabel;
-        for (const auto& line : lines) {
-            const auto done = pg_.query(
-                "SELECT count(*) AS n FROM work WHERE service_order_id=$1 AND work_service_id=$2 "
-                "AND actual_price=$3::numeric",
-                {QString::number(orderId), line.value("id"), line.value("agreed_price")});
-            if (done.first().value("n").toDouble() + 1.0 > line.value("planned").toDouble()) continue;
+        for (const auto& line : pendingWork(orderId)) {
+            if (line.value("remaining").toDouble() < 1.0) continue;
             const QString label = QString("%1 — %2 руб.").arg(line.value("name"), line.value("agreed_price"));
             labels << label;
             lineByLabel.insert(label, line);
@@ -1247,12 +1448,13 @@ void MainWindow::addWork() {
                 "WHERE e.service_order_id=$1 AND v.status='draft'",
                 {QString::number(orderId)});
             if (!unapproved.isEmpty()) throw std::runtime_error("Сначала нужно согласовать новую версию сметы.");
-            const auto done = pg_.query(
-                "SELECT count(*) AS n FROM work WHERE service_order_id=$1 AND work_service_id=$2 "
-                "AND actual_price=$3::numeric",
-                {QString::number(orderId), line.value("id"), line.value("agreed_price")});
-            if (done.first().value("n").toDouble() + 1.0 > line.value("planned").toDouble())
-                throw std::runtime_error("Количество работ уже соответствует смете.");
+            const auto remaining = pendingWork(orderId);
+            const auto available = std::find_if(remaining.cbegin(), remaining.cend(), [&line](const auto& item) {
+                return item.value("id") == line.value("id") && item.value("version_id") == line.value("version_id") &&
+                       item.value("remaining").toDouble() >= 1.0;
+            });
+            if (available == remaining.cend())
+                throw std::runtime_error("Смета или количество выполненных работ изменились. Выберите услугу заново.");
             pg_.exec("INSERT INTO work(service_order_id,master_assignment_id,work_service_id,actual_price) "
                      "VALUES($1,$2,$3,$4)",
                      {QString::number(orderId), assignment.first().value("id"), line.value("id"),
@@ -1513,24 +1715,8 @@ void MainWindow::finishRepair() {
             "WHERE e.service_order_id=$1 AND v.status='agreed'",
             {QString::number(orderId)});
         if (agreed.isEmpty()) throw std::runtime_error("Сначала нужно согласовать смету.");
-        const auto services = pg_.query(
-            "SELECT DISTINCT l.work_service_id FROM estimate e "
-            "JOIN estimate_version v ON v.estimate_id=e.id AND v.status='agreed' "
-            "JOIN estimate_line l ON l.estimate_version_id=v.id AND l.line_type='service' "
-            "WHERE e.service_order_id=$1", {QString::number(orderId)});
-        for (const auto& line : services) {
-            const auto planned = pg_.query(
-                "SELECT sum(l.planned_qty) AS qty FROM estimate e "
-                "JOIN estimate_version v ON v.estimate_id=e.id AND v.status='agreed' "
-                "JOIN estimate_line l ON l.estimate_version_id=v.id AND l.line_type='service' "
-                "WHERE e.service_order_id=$1 AND l.work_service_id=$2",
-                {QString::number(orderId), line.value("work_service_id")});
-            const auto done = pg_.query(
-                "SELECT count(*) AS qty FROM work WHERE service_order_id=$1 AND work_service_id=$2",
-                {QString::number(orderId), line.value("work_service_id")});
-            if (done.first().value("qty").toDouble() + 0.0001 < planned.first().value("qty").toDouble())
-                throw std::runtime_error("Не все работы из последней согласованной сметы зафиксированы.");
-        }
+        if (!pendingWork(orderId).isEmpty())
+            throw std::runtime_error("Не все работы из последней согласованной сметы зафиксированы.");
         const auto parts = pg_.query(
             "SELECT DISTINCT l.part_id FROM estimate e JOIN estimate_version v ON v.estimate_id=e.id "
             "AND v.status='agreed' JOIN estimate_line l ON l.estimate_version_id=v.id "
@@ -1685,11 +1871,9 @@ void MainWindow::manageDeviceParameters() {
         const auto profile = mongo_.readDeviceParameters(deviceId);
         bool ok = false;
         if (!profile) {
-            const QString json = QInputDialog::getMultiLineText(
-                this, "Профиль устройства", "Создать параметры устройства (JSON-объект):", "{}", &ok);
-            if (!ok) return;
-            const auto value = bsoncxx::from_json(json.toStdString());
-            mongo_.createDeviceParameters(deviceId, categoryId, value.view());
+            const auto value = editParameters(this, mongoDb_, categoryId, "device", "Параметры устройства");
+            if (!value) return;
+            mongo_.createDeviceParameters(deviceId, categoryId, value->view());
         } else {
             const auto storedCategory = profile->view()["category_id"].get_int32().value;
             if (storedCategory != categoryId)
@@ -1704,12 +1888,10 @@ void MainWindow::manageDeviceParameters() {
                 if (!mongo_.deleteDeviceParameters(deviceId))
                     throw std::runtime_error("Профиль не удалён.");
             } else {
-                const QString json = QInputDialog::getMultiLineText(
-                    this, "Профиль устройства", "Новые параметры (JSON-объект):",
-                    jsonFor(*profile, "parameters"), &ok);
-                if (!ok) return;
-                const auto value = bsoncxx::from_json(json.toStdString());
-                if (!mongo_.updateDeviceParameters(deviceId, value.view()))
+                const auto value = editParameters(this, mongoDb_, categoryId, "device", "Параметры устройства",
+                    profile->view()["parameters"].get_document().view());
+                if (!value) return;
+                if (!mongo_.updateDeviceParameters(deviceId, value->view()))
                     throw std::runtime_error("Профиль не обновлён.");
             }
         }
@@ -1736,12 +1918,10 @@ void MainWindow::manageIntakeParameters() {
         const auto intake = mongo_.readOrderIntakeParameters(orderId);
         bool ok = false;
         if (!intake) {
-            const QString json = QInputDialog::getMultiLineText(
-                this, "Параметры приёма", "Создать параметры приёма (JSON-объект):", "{}", &ok);
-            if (!ok) return;
-            const auto value = bsoncxx::from_json(json.toStdString());
+            const auto value = editParameters(this, mongoDb_, categoryId, "intake", "Параметры приёма");
+            if (!value) return;
             mongo_.createOrderIntakeParameters(
-                orderId, profile->view()["_id"].get_oid().value, value.view());
+                orderId, profile->view()["_id"].get_oid().value, value->view());
         } else {
             if (intake->view()["device_profile_id"].get_oid().value !=
                 profile->view()["_id"].get_oid().value)
@@ -1756,12 +1936,10 @@ void MainWindow::manageIntakeParameters() {
                 if (!mongo_.deleteOrderIntakeParameters(orderId))
                     throw std::runtime_error("Параметры приёма не удалены.");
             } else {
-                const QString json = QInputDialog::getMultiLineText(
-                    this, "Параметры приёма", "Новые параметры (JSON-объект):",
-                    jsonFor(*intake, "reception_parameters"), &ok);
-                if (!ok) return;
-                const auto value = bsoncxx::from_json(json.toStdString());
-                if (!mongo_.updateOrderIntakeParameters(orderId, value.view()))
+                const auto value = editParameters(this, mongoDb_, categoryId, "intake", "Параметры приёма",
+                    intake->view()["reception_parameters"].get_document().view());
+                if (!value) return;
+                if (!mongo_.updateOrderIntakeParameters(orderId, value->view()))
                     throw std::runtime_error("Параметры приёма не обновлены.");
             }
         }
